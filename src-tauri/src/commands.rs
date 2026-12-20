@@ -1,7 +1,9 @@
 use crate::db::{default_library_root, Library};
+use crate::embed::embed_approved;
 use crate::images::{attach_data_urls, library_image_data_url};
 use crate::ingest::{approve_question, extract_dir_for, run_import, save_edit, IngestContext};
-use crate::keychain::{llm_account, mineru_account, OsKeychain, SecretStore};
+use crate::keychain::{embedding_account, llm_account, mineru_account, OsKeychain, SecretStore};
+use crate::search::{attach_hit_images, search_bank as run_search, similar_questions as run_similar};
 use crate::menu::open_settings;
 use crate::models::*;
 use crate::settings::{load_settings, save_public_settings};
@@ -56,6 +58,7 @@ pub fn set_secret(state: State<AppState>, name: String, secret: String) -> Resul
     let account = match name.as_str() {
         "mineru_api" => mineru_account(),
         "llm_api" => llm_account(),
+        "embedding_api" => embedding_account(),
         _ => return Err("Unknown secret name.".into()),
     };
     if secret.trim().is_empty() {
@@ -78,6 +81,7 @@ pub fn remove_secret(state: State<AppState>, name: String) -> Result<AppSettings
     let account = match name.as_str() {
         "mineru_api" => mineru_account(),
         "llm_api" => llm_account(),
+        "embedding_api" => embedding_account(),
         _ => return Err("Unknown secret name.".into()),
     };
     state
@@ -138,6 +142,9 @@ pub fn save_question(state: State<AppState>, edit: QuestionEdit) -> Result<Revie
     let current = lib.load_question(edit.id).map_err(|e| e.to_string())?;
     let extract = current.import_id.map(|id| extract_dir_for(&lib, id));
     save_edit(&lib, &edit, extract.as_deref()).map_err(|e| e.to_string())?;
+    if current.status == "approved" {
+        crate::embed::embed_question(&lib, &state.secrets, edit.id).map_err(|e| e.to_string())?;
+    }
     let mut item = lib.review_item(edit.id).map_err(|e| e.to_string())?;
     attach_data_urls(&lib, &mut item.question.images);
     if let Some(stim) = item.stimulus.as_mut() {
@@ -149,7 +156,7 @@ pub fn save_question(state: State<AppState>, edit: QuestionEdit) -> Result<Revie
 #[tauri::command]
 pub fn approve_review_question(state: State<AppState>, question_id: i64) -> Result<ReviewItem, String> {
     let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
-    approve_question(&lib, question_id).map_err(|e| e.to_string())?;
+    approve_question(&lib, &state.secrets, question_id).map_err(|e| e.to_string())?;
     let mut item = lib.review_item(question_id).map_err(|e| e.to_string())?;
     attach_data_urls(&lib, &mut item.question.images);
     Ok(item)
@@ -157,7 +164,46 @@ pub fn approve_review_question(state: State<AppState>, question_id: i64) -> Resu
 
 #[tauri::command]
 pub fn list_approved(state: State<AppState>) -> Result<Vec<QuestionRecord>, String> {
-    with_lib(&state, |lib| lib.approved_questions())
+    with_lib(&state, |lib| {
+        let mut items = lib.approved_questions()?;
+        for item in &mut items {
+            attach_data_urls(lib, &mut item.images);
+        }
+        Ok(items)
+    })
+}
+
+#[tauri::command]
+pub fn search_bank(state: State<AppState>, query: BankSearchQuery) -> Result<Vec<SearchHit>, String> {
+    let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
+    embed_approved(&lib, &state.secrets).map_err(|e| e.to_string())?;
+    let mut hits = run_search(&lib, &state.secrets, &query).map_err(|e| e.to_string())?;
+    attach_hit_images(&lib, &mut hits);
+    Ok(hits)
+}
+
+#[tauri::command]
+pub fn similar_questions(state: State<AppState>, question_id: i64) -> Result<Vec<SearchHit>, String> {
+    let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
+    let mut hits = run_similar(&lib, &state.secrets, question_id, 5).map_err(|e| e.to_string())?;
+    attach_hit_images(&lib, &mut hits);
+    Ok(hits)
+}
+
+#[tauri::command]
+pub fn embed_approved_questions(state: State<AppState>) -> Result<usize, String> {
+    let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
+    embed_approved(&lib, &state.secrets).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn bank_units(state: State<AppState>) -> Result<Vec<String>, String> {
+    with_lib(&state, |lib| lib.distinct_units())
+}
+
+#[tauri::command]
+pub fn embedding_models(state: State<AppState>) -> Result<Vec<EmbeddingModelInfo>, String> {
+    with_lib(&state, |lib| lib.embedding_models())
 }
 
 #[tauri::command]

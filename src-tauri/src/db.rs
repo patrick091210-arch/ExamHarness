@@ -20,10 +20,10 @@ impl Library {
         let conn = Connection::open(db_path)?;
         conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
         conn.execute_batch(SCHEMA)?;
-        ensure_vec_table(&conn)?;
         let lib = Self { root, conn };
         lib.migrate()?;
         lib.seed()?;
+        lib.ensure_embedding_space_from_settings()?;
         Ok(lib)
     }
 
@@ -40,6 +40,12 @@ impl Library {
         if applied.unwrap_or(0) < 1 {
             self.conn.execute(
                 "INSERT INTO schema_migrations(version, applied_at) VALUES (1, ?1)",
+                params![now()],
+            )?;
+        }
+        if applied.unwrap_or(0) < 2 {
+            self.conn.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?1)",
                 params![now()],
             )?;
         }
@@ -65,11 +71,8 @@ impl Library {
                 params![code, name],
             )?;
         }
-        self.conn.execute(
-            "INSERT OR IGNORE INTO embedding_models(id, name, dimensions, provider, created_at)
-             VALUES (1, 'MiniLM local', 384, 'local', ?1)",
-            params![now()],
-        )?;
+        crate::embed::seed_models(self)?;
+        let mock_id = self.embedding_model_id_for("mock-embed")?;
         self.put_setting_if_absent("adapter_mode", "mock")?;
         self.put_setting_if_absent("mineru_mode", "cloud")?;
         self.put_setting_if_absent("mineru_endpoint", "https://mineru.net")?;
@@ -79,6 +82,9 @@ impl Library {
         self.put_setting_if_absent("preview_zoom", "1.0")?;
         self.put_setting_if_absent("tectonic_timeout_sec", "120")?;
         self.put_setting_if_absent("search_mode", "hybrid")?;
+        self.put_setting_if_absent("embedding_model", "mock-embed")?;
+        self.put_setting_if_absent("embedding_model_id", &mock_id.to_string())?;
+        self.put_setting_if_absent("embedding_endpoint", "https://api.openai.com")?;
         self.put_setting_if_absent("inspector_visible", "1")?;
         self.put_setting_if_absent("sidebar_visible", "1")?;
         Ok(())
@@ -275,8 +281,8 @@ impl Library {
         let choices_json = serde_json::to_string(&edit.choices)?;
         self.conn.execute(
             "UPDATE questions SET subject_id=?1, kind=?2, stem_md=?3, choices_json=?4, answer_key=?5,
-                scoring_notes_md=?6, unit=?7, skill=?8, difficulty=?9, updated_at=?10
-             WHERE id=?11",
+                scoring_notes_md=?6, explanation_md=?7, unit=?8, skill=?9, difficulty=?10, updated_at=?11
+             WHERE id=?12",
             params![
                 edit.subject_id,
                 edit.kind,
@@ -288,6 +294,7 @@ impl Library {
                 },
                 edit.answer_key,
                 edit.scoring_notes_md,
+                edit.explanation_md,
                 edit.unit,
                 edit.skill,
                 edit.difficulty,
@@ -439,6 +446,11 @@ impl Library {
     }
 
     pub fn approved_questions(&self) -> AppResult<Vec<QuestionRecord>> {
+        let ids = self.approved_question_ids()?;
+        ids.into_iter().map(|id| self.load_question(id)).collect()
+    }
+
+    pub fn approved_question_ids(&self) -> AppResult<Vec<i64>> {
         let mut stmt = self
             .conn
             .prepare("SELECT id FROM questions WHERE status = 'approved' ORDER BY id DESC")?;
@@ -446,7 +458,226 @@ impl Library {
             .query_map([], |row| row.get(0))?
             .filter_map(|r| r.ok())
             .collect();
-        ids.into_iter().map(|id| self.load_question(id)).collect()
+        Ok(ids)
+    }
+
+    pub fn filtered_approved_ids(&self, query: &crate::models::BankSearchQuery) -> AppResult<Vec<i64>> {
+        let mut sql = String::from(
+            "SELECT q.id FROM questions q WHERE q.status = 'approved'",
+        );
+        let mut values: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(subject_id) = query.subject_id {
+            sql.push_str(" AND q.subject_id = ?");
+            values.push(subject_id.into());
+        }
+        if let Some(unit) = query.unit.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            sql.push_str(" AND q.unit = ?");
+            values.push(unit.to_string().into());
+        }
+        if let Some(kind) = query.kind.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            sql.push_str(" AND q.kind = ?");
+            values.push(kind.to_string().into());
+        }
+        if let Some(difficulty) = query.difficulty {
+            sql.push_str(" AND q.difficulty = ?");
+            values.push(difficulty.into());
+        }
+        if let Some(has_image) = query.has_image {
+            if has_image {
+                sql.push_str(
+                    " AND (EXISTS (SELECT 1 FROM question_images qi WHERE qi.question_id = q.id)
+                       OR EXISTS (SELECT 1 FROM stimulus_images si WHERE si.stimulus_group_id = q.stimulus_group_id))",
+                );
+            } else {
+                sql.push_str(
+                    " AND NOT EXISTS (SELECT 1 FROM question_images qi WHERE qi.question_id = q.id)
+                      AND (q.stimulus_group_id IS NULL OR NOT EXISTS (
+                        SELECT 1 FROM stimulus_images si WHERE si.stimulus_group_id = q.stimulus_group_id))",
+                );
+            }
+        }
+        sql.push_str(" ORDER BY q.id DESC");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(values), |row| row.get(0))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn distinct_units(&self) -> AppResult<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT unit FROM questions WHERE status = 'approved' AND unit IS NOT NULL AND unit != '' ORDER BY unit",
+        )?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn upsert_embedding_model(&self, name: &str, dimensions: i64, provider: &str) -> AppResult<i64> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO embedding_models(name, dimensions, provider, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![name, dimensions, provider, now()],
+        )?;
+        self.embedding_model_id_for(name)
+    }
+
+    pub fn embedding_model_id_for(&self, name: &str) -> AppResult<i64> {
+        self.conn
+            .query_row(
+                "SELECT id FROM embedding_models WHERE name = ?1",
+                params![name],
+                |row| row.get(0),
+            )
+            .map_err(Into::into)
+    }
+
+    pub fn embedding_model_name(&self, id: i64) -> AppResult<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT name FROM embedding_models WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn embedding_models(&self) -> AppResult<Vec<crate::models::EmbeddingModelInfo>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, dimensions, provider FROM embedding_models ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(crate::models::EmbeddingModelInfo {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                dimensions: row.get(2)?,
+                provider: row.get(3)?,
+            })
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn ensure_embedding_space_from_settings(&self) -> AppResult<()> {
+        let name = crate::embed::active_model_name(self)?;
+        let dims = crate::adapters::embed::dimensions_for(&name);
+        self.ensure_embedding_space(dims, &name)
+    }
+
+    pub fn ensure_embedding_space(&self, dimensions: usize, _model_name: &str) -> AppResult<()> {
+        let current = self
+            .get_setting("embedding_dimensions")?
+            .and_then(|v| v.parse::<usize>().ok());
+        let table_exists: bool = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'question_embeddings'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            > 0;
+        if table_exists && current == Some(dimensions) {
+            return Ok(());
+        }
+        if table_exists {
+            self.conn.execute_batch("DROP TABLE IF EXISTS question_embeddings;")?;
+            self.conn
+                .execute("DELETE FROM question_embedding_meta", [])?;
+        }
+        self.conn.execute_batch(&format!(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS question_embeddings USING vec0(
+                question_id INTEGER PRIMARY KEY,
+                embedding FLOAT[{dimensions}]
+            );"
+        ))?;
+        self.put_setting("embedding_dimensions", &dimensions.to_string())?;
+        Ok(())
+    }
+
+    pub fn embedding_is_current(&self, question_id: i64, model_id: i64, hash: &str) -> AppResult<bool> {
+        let row: Option<(i64, String)> = self
+            .conn
+            .query_row(
+                "SELECT model_id, content_hash FROM question_embedding_meta WHERE question_id = ?1",
+                params![question_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(matches!(row, Some((mid, h)) if mid == model_id && h == hash)
+            && self.embedding_row_exists(question_id)?)
+    }
+
+    fn embedding_row_exists(&self, question_id: i64) -> AppResult<bool> {
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM question_embeddings WHERE question_id = ?1",
+                params![question_id],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        Ok(count > 0)
+    }
+
+    pub fn store_embedding(
+        &self,
+        question_id: i64,
+        model_id: i64,
+        hash: &str,
+        vector: &[f32],
+    ) -> AppResult<()> {
+        let json = serde_json::to_string(vector)?;
+        let _ = self.conn.execute(
+            "DELETE FROM question_embeddings WHERE question_id = ?1",
+            params![question_id],
+        );
+        self.conn.execute(
+            "INSERT INTO question_embeddings(question_id, embedding) VALUES (?1, ?2)",
+            params![question_id, json],
+        )?;
+        self.conn.execute(
+            "INSERT INTO question_embedding_meta(question_id, model_id, content_hash, embedded_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(question_id) DO UPDATE SET model_id = excluded.model_id,
+               content_hash = excluded.content_hash, embedded_at = excluded.embedded_at",
+            params![question_id, model_id, hash, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn embedding_count(&self) -> AppResult<i64> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM question_embedding_meta", [], |row| row.get(0))
+            .map_err(Into::into)
+    }
+
+    pub fn fts_search(&self, query: &str) -> AppResult<Vec<(i64, f32)>> {
+        let fts = sanitize_fts(query);
+        if fts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT rowid, bm25(questions_fts, 12.0, 1.0, 2.0, 3.0, 2.0, 2.0) FROM questions_fts WHERE questions_fts MATCH ?1 ORDER BY bm25(questions_fts, 12.0, 1.0, 2.0, 3.0, 2.0, 2.0)",
+        )?;
+        let rows = stmt.query_map(params![fts], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)? as f32))
+        });
+        match rows {
+            Ok(mapped) => Ok(mapped.filter_map(|r| r.ok()).collect()),
+            Err(_) => Ok(Vec::new()),
+        }
+    }
+
+    pub fn vec_search(&self, vector: &[f32], k: usize) -> AppResult<Vec<(i64, f32)>> {
+        let json = serde_json::to_string(vector)?;
+        let k = k.max(1) as i64;
+        let mut stmt = self.conn.prepare(
+            "SELECT question_id, distance FROM question_embeddings
+             WHERE embedding MATCH ?1 AND k = ?2
+             ORDER BY distance",
+        )?;
+        let rows = stmt.query_map(params![json, k], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)? as f32))
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
     }
 
     pub fn load_question(&self, id: i64) -> AppResult<QuestionRecord> {
@@ -491,6 +722,13 @@ impl Library {
         q.source_year = q.tags.iter().find_map(|t| t.strip_prefix("year:").and_then(|y| y.parse().ok()));
         q.tags.retain(|t| !t.starts_with("year:"));
         q.images = self.images_for_question(id)?;
+        if let Some(stimulus_id) = q.stimulus_group_id {
+            for image in self.images_for_stimulus(stimulus_id)? {
+                if !q.images.iter().any(|existing| existing.id == image.id) {
+                    q.images.push(image);
+                }
+            }
+        }
         q.flags = flags_for(&q);
         Ok(q)
     }
@@ -569,6 +807,10 @@ impl Library {
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn index_question_public(&self, id: i64) -> AppResult<()> {
+        self.index_question(id)
     }
 
     fn index_question(&self, id: i64) -> AppResult<()> {
@@ -693,20 +935,49 @@ fn register_vec() -> AppResult<()> {
     Ok(())
 }
 
-fn ensure_vec_table(conn: &Connection) -> AppResult<()> {
-    match conn.execute_batch(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS question_embeddings USING vec0(
-            question_id INTEGER PRIMARY KEY,
-            embedding FLOAT[384]
-        );",
-    ) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            // Keep the rest of the M0 library usable if the vec extension failed to load.
-            eprintln!("sqlite-vec unavailable: {err}");
-            Ok(())
-        }
-    }
+fn sanitize_fts(query: &str) -> String {
+    const STOP: &[&str] = &[
+        "a", "an", "the", "of", "to", "in", "on", "for", "and", "or", "is", "at", "by", "from",
+        "with", "as", "that", "this", "which", "what",
+    ];
+    let tokens: Vec<String> = query
+        .split_whitespace()
+        .filter_map(|token| {
+            let cleaned: String = token
+                .chars()
+                .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+                .collect::<String>()
+                .to_lowercase();
+            if cleaned.is_empty() || STOP.contains(&cleaned.as_str()) {
+                None
+            } else {
+                Some(cleaned)
+            }
+        })
+        .collect();
+    let tokens = if tokens.is_empty() {
+        query
+            .split_whitespace()
+            .filter_map(|token| {
+                let cleaned: String = token
+                    .chars()
+                    .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+                    .collect();
+                if cleaned.is_empty() {
+                    None
+                } else {
+                    Some(cleaned)
+                }
+            })
+            .collect()
+    } else {
+        tokens
+    };
+    tokens
+        .into_iter()
+        .map(|cleaned| format!("\"{cleaned}\"*"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn default_library_root() -> PathBuf {

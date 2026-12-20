@@ -87,3 +87,7 @@ pub fn mineru_account() -> &'static str {
 pub fn llm_account() -> &'static str {
     "llm_api"
 }
+
+pub fn embedding_account() -> &'static str {
+    "embedding_api"
+}

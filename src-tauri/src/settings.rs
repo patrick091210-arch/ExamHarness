@@ -1,6 +1,6 @@
 use crate::db::Library;
 use crate::error::AppResult;
-use crate::keychain::{llm_account, mineru_account, SecretStore};
+use crate::keychain::{embedding_account, llm_account, mineru_account, SecretStore};
 use crate::models::AppSettings;
 
 pub fn load_settings(lib: &Library, secrets: &dyn SecretStore) -> AppResult<AppSettings> {
@@ -25,6 +25,16 @@ pub fn load_settings(lib: &Library, secrets: &dyn SecretStore) -> AppResult<AppS
             .and_then(|v| v.parse().ok()),
         mineru_key_saved: secrets.has_secret(mineru_account()).unwrap_or(false),
         llm_key_saved: secrets.has_secret(llm_account()).unwrap_or(false),
+        search_mode: lib
+            .get_setting("search_mode")?
+            .unwrap_or_else(|| "hybrid".into()),
+        embedding_model: lib
+            .get_setting("embedding_model")?
+            .unwrap_or_else(|| "mock-embed".into()),
+        embedding_endpoint: lib
+            .get_setting("embedding_endpoint")?
+            .unwrap_or_else(|| "https://api.openai.com".into()),
+        embedding_key_saved: secrets.has_secret(embedding_account()).unwrap_or(false),
     })
 }
 
@@ -37,5 +47,18 @@ pub fn save_public_settings(lib: &Library, settings: &AppSettings) -> AppResult<
     if let Some(id) = settings.default_subject_id {
         lib.put_setting("default_subject_id", &id.to_string())?;
     }
+    lib.put_setting("search_mode", &settings.search_mode)?;
+    lib.put_setting("embedding_model", &settings.embedding_model)?;
+    lib.put_setting("embedding_endpoint", &settings.embedding_endpoint)?;
+    let model_id = lib.upsert_embedding_model(
+        &settings.embedding_model,
+        crate::adapters::embed::dimensions_for(&settings.embedding_model) as i64,
+        crate::adapters::embed::provider_for(&settings.embedding_model),
+    )?;
+    lib.put_setting("embedding_model_id", &model_id.to_string())?;
+    lib.ensure_embedding_space(
+        crate::adapters::embed::dimensions_for(&settings.embedding_model),
+        &settings.embedding_model,
+    )?;
     Ok(())
 }

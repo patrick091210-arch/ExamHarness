@@ -1,4 +1,5 @@
-use super::{MinerUParser, QuestionSplitter};
+use super::{EmbeddingProvider, MinerUParser, QuestionSplitter};
+use crate::adapters::embed::l2_normalize;
 use crate::error::{AppError, AppResult};
 use crate::models::*;
 use std::fs;
@@ -100,6 +101,76 @@ impl QuestionSplitter for MockSplitter {
             ],
         })
     }
+}
+
+/// Deterministic bag-of-tokens vectors so mock search works without an API key.
+/// Shared tokens land in the same dimensions, so related stems rank together.
+pub struct MockEmbedder {
+    pub dimensions: usize,
+}
+
+impl Default for MockEmbedder {
+    fn default() -> Self {
+        Self { dimensions: 384 }
+    }
+}
+
+impl EmbeddingProvider for MockEmbedder {
+    fn embed(&self, texts: &[String]) -> AppResult<Vec<Vec<f32>>> {
+        Ok(texts.iter().map(|text| mock_vector(text, self.dimensions)).collect())
+    }
+
+    fn dimensions(&self) -> usize {
+        self.dimensions
+    }
+
+    fn model_name(&self) -> &str {
+        "mock-embed"
+    }
+}
+
+pub fn mock_vector(text: &str, dimensions: usize) -> Vec<f32> {
+    let mut vector = vec![0.0f32; dimensions.max(1)];
+    let tokens = tokenize(text);
+    if tokens.is_empty() {
+        vector[0] = 1.0;
+        return vector;
+    }
+    for token in &tokens {
+        add_feature(&mut vector, token, 1.0);
+        if token.len() >= 4 {
+            add_feature(&mut vector, &token[..token.len().min(4)], 0.35);
+        }
+    }
+    for pair in tokens.windows(2) {
+        add_feature(&mut vector, &format!("{} {}", pair[0], pair[1]), 0.6);
+    }
+    l2_normalize(&mut vector);
+    vector
+}
+
+fn tokenize(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| t.len() > 1)
+        .map(|t| t.to_string())
+        .collect()
+}
+
+fn add_feature(vector: &mut [f32], feature: &str, weight: f32) {
+    let hash = fnv1a64(feature.as_bytes());
+    let idx = (hash as usize) % vector.len();
+    let sign = if hash & 1 == 0 { 1.0 } else { -1.0 };
+    vector[idx] += sign * weight;
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
 }
 
 fn choice(key: &str, text: &str) -> SplitChoice {

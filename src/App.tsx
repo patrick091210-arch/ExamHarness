@@ -2,13 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   approveQuestion,
+  bankUnits,
   getReviewQueue,
   getSettings,
   getSubjects,
   importFile,
   inTauri,
   libraryPath,
-  listApproved,
   onImportProgress,
   onMenu,
   pickImportFile,
@@ -18,12 +18,12 @@ import {
   setSecret,
 } from "./api";
 import { KatexPreview } from "./KatexPreview";
+import { QuestionBank } from "./QuestionBank";
 import type {
   AppSettings,
   ImportProgress,
   ImportQueue,
   QuestionEdit,
-  QuestionRecord,
   ReviewItem,
   Subject,
   Workspace,
@@ -53,7 +53,7 @@ function PrimaryWindow() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [queue, setQueue] = useState<ImportQueue[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [approved, setApproved] = useState<QuestionRecord[]>([]);
+  const [units, setUnits] = useState<string[]>([]);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -67,14 +67,14 @@ function PrimaryWindow() {
   }, [queue, selectedId]);
 
   async function refresh() {
-    const [nextQueue, nextApproved, nextSubjects] = await Promise.all([
+    const [nextQueue, nextSubjects, nextUnits] = await Promise.all([
       getReviewQueue(),
-      listApproved(),
       getSubjects(),
+      bankUnits(),
     ]);
     setQueue(nextQueue);
-    setApproved(nextApproved);
     setSubjects(nextSubjects);
+    setUnits(nextUnits);
     if (!selectedId) {
       const first = nextQueue.flatMap((g) => g.items)[0];
       if (first) setSelectedId(first.question.id);
@@ -195,7 +195,13 @@ function PrimaryWindow() {
           <input
             ref={searchRef}
             type="search"
-            placeholder={workspace === "import" ? "Search imports" : "Search"}
+            placeholder={
+              workspace === "import"
+                ? "Search imports"
+                : workspace === "bank"
+                  ? "Search questions"
+                  : "Search"
+            }
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             aria-label="Search"
@@ -237,7 +243,14 @@ function PrimaryWindow() {
           />
         )}
         {workspace === "bank" && (
-          <QuestionBank items={approved} search={search} onGoImport={() => setWorkspace("import")} />
+          <QuestionBank
+            search={search}
+            inspector={inspector}
+            subjects={subjects}
+            units={units}
+            onGoImport={() => setWorkspace("import")}
+            onChanged={refresh}
+          />
         )}
         {workspace === "studio" && <StubEmpty title="Add questions from the bank, then compile a preview." />}
         {workspace === "history" && <StubEmpty title="Compiled exams appear here." />}
@@ -527,41 +540,6 @@ function QuestionEditor({
   );
 }
 
-function QuestionBank({
-  items,
-  search,
-  onGoImport,
-}: {
-  items: QuestionRecord[];
-  search: string;
-  onGoImport: () => void;
-}) {
-  const filtered = items.filter((q) => q.stem_md.toLowerCase().includes(search.toLowerCase()));
-  if (!items.length) {
-    return (
-      <div className="empty">
-        <p>No approved questions yet. Review an import to fill the bank.</p>
-        <button className="btn" onClick={onGoImport}>
-          Go to Import & Review
-        </button>
-      </div>
-    );
-  }
-  return (
-    <div className="pane">
-      {filtered.map((q) => (
-        <div key={q.id} className="bank-row">
-          <div>
-            <strong>{q.kind.toUpperCase()}</strong> · Unit {q.unit || "—"} ·{" "}
-            <span className="status-ok">Approved</span>
-          </div>
-          <KatexPreview markdown={q.stem_md.slice(0, 180)} images={q.images} />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function StubEmpty({ title }: { title: string }) {
   return (
     <div className="empty">
@@ -578,7 +556,9 @@ function SettingsWindow() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [path, setPath] = useState("");
-  const [secretName, setSecretName] = useState<"mineru_api" | "llm_api" | null>(null);
+  const [secretName, setSecretName] = useState<"mineru_api" | "llm_api" | "embedding_api" | null>(
+    null,
+  );
   const [secretValue, setSecretValue] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -659,7 +639,72 @@ function SettingsWindow() {
           <p className="muted">Compile options arrive with Exam Studio. Timeout stays 120 seconds.</p>
         )}
         {settings && pane === "Search" && (
-          <p className="muted">Search stays hybrid. Embedding search is a later milestone.</p>
+          <>
+            <fieldset className="field">
+              <legend>Mode</legend>
+              <label>
+                <input
+                  type="radio"
+                  name="search-mode"
+                  checked={settings.search_mode === "fts"}
+                  onChange={() => void persist({ ...settings, search_mode: "fts" })}
+                />{" "}
+                Keyword
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="search-mode"
+                  checked={settings.search_mode === "vector"}
+                  onChange={() => void persist({ ...settings, search_mode: "vector" })}
+                />{" "}
+                Semantic
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="search-mode"
+                  checked={settings.search_mode === "hybrid"}
+                  onChange={() => void persist({ ...settings, search_mode: "hybrid" })}
+                />{" "}
+                Hybrid
+              </label>
+            </fieldset>
+            <label className="field">
+              Embedding model
+              <select
+                value={settings.embedding_model}
+                onChange={(e) => {
+                  const embedding_model = e.target.value;
+                  const embedding_endpoint =
+                    embedding_model === "nomic-embed-text" || embedding_model === "bge-m3"
+                      ? "http://127.0.0.1:11434"
+                      : embedding_model === "text-embedding-3-small"
+                        ? "https://api.openai.com"
+                        : settings.embedding_endpoint;
+                  void persist({ ...settings, embedding_model, embedding_endpoint });
+                }}
+              >
+                <option value="mock-embed">Mock embed (no key)</option>
+                <option value="text-embedding-3-small">text-embedding-3-small</option>
+                <option value="bge-m3">bge-m3</option>
+                <option value="nomic-embed-text">nomic-embed-text</option>
+                <option value="MiniLM local">MiniLM local</option>
+              </select>
+            </label>
+            <label className="field">
+              Embedding endpoint
+              <input
+                value={settings.embedding_endpoint}
+                onChange={(e) => setSettings({ ...settings, embedding_endpoint: e.target.value })}
+                onBlur={() => void persist(settings)}
+              />
+            </label>
+            <p className="caption">
+              Cloud models use an OpenAI-compatible /v1/embeddings endpoint. Local Ollama uses
+              http://127.0.0.1:11434. Mock mode searches without a key.
+            </p>
+          </>
         )}
         {settings && pane === "Accounts" && (
           <>
@@ -691,6 +736,12 @@ function SettingsWindow() {
               LLM API key
               <span className="muted">{settings.llm_key_saved ? "Key saved in Keychain" : "No key saved"}</span>
             </p>
+            <p className="field">
+              Embedding API key
+              <span className="muted">
+                {settings.embedding_key_saved ? "Key saved in Keychain" : "No key saved"}
+              </span>
+            </p>
             <label className="field">
               LLM endpoint
               <input
@@ -720,6 +771,13 @@ function SettingsWindow() {
             <button className="btn" onClick={() => void removeSecret("llm_api").then(setSettings)}>
               Remove LLM Key
             </button>
+            <div style={{ height: 8 }} />
+            <button className="btn" onClick={() => setSecretName("embedding_api")}>
+              Set Embedding Key…
+            </button>{" "}
+            <button className="btn" onClick={() => void removeSecret("embedding_api").then(setSettings)}>
+              Remove Embedding Key
+            </button>
             {secretName && (
               <form
                 className="field"
@@ -733,7 +791,11 @@ function SettingsWindow() {
                 }}
               >
                 <label>
-                  {secretName === "mineru_api" ? "MinerU key" : "LLM key"}
+                  {secretName === "mineru_api"
+                    ? "MinerU key"
+                    : secretName === "embedding_api"
+                      ? "Embedding key"
+                      : "LLM key"}
                   <input
                     type="password"
                     autoComplete="off"
@@ -762,6 +824,7 @@ function toEdit(item: ReviewItem): QuestionEdit {
     choices: item.question.choices,
     answer_key: item.question.answer_key,
     scoring_notes_md: item.question.scoring_notes_md,
+    explanation_md: item.question.explanation_md,
     unit: item.question.unit,
     skill: item.question.skill,
     difficulty: item.question.difficulty,

@@ -1,12 +1,14 @@
 mod adapters;
 mod commands;
 mod db;
+mod embed;
 mod error;
 mod images;
 mod ingest;
 mod keychain;
 mod menu;
 mod models;
+mod search;
 mod settings;
 
 use commands::AppState;
@@ -38,6 +40,11 @@ pub fn run() {
             commands::save_question,
             commands::approve_review_question,
             commands::list_approved,
+            commands::search_bank,
+            commands::similar_questions,
+            commands::embed_approved_questions,
+            commands::bank_units,
+            commands::embedding_models,
             commands::image_data_url,
             commands::open_settings_window,
             commands::library_path

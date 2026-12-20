@@ -3,11 +3,14 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
   AppSettings,
+  BankSearchQuery,
+  EmbeddingModelInfo,
   ImportProgress,
   ImportQueue,
   QuestionEdit,
   QuestionRecord,
   ReviewItem,
+  SearchHit,
   Subject,
 } from "./types";
 
@@ -46,6 +49,26 @@ export async function approveQuestion(questionId: number): Promise<ReviewItem> {
 
 export async function listApproved(): Promise<QuestionRecord[]> {
   return invoke("list_approved");
+}
+
+export async function searchBank(query: BankSearchQuery): Promise<SearchHit[]> {
+  return invoke("search_bank", { query });
+}
+
+export async function similarQuestions(questionId: number): Promise<SearchHit[]> {
+  return invoke("similar_questions", { questionId });
+}
+
+export async function embedApprovedQuestions(): Promise<number> {
+  return invoke("embed_approved_questions");
+}
+
+export async function bankUnits(): Promise<string[]> {
+  return invoke("bank_units");
+}
+
+export async function embeddingModels(): Promise<EmbeddingModelInfo[]> {
+  return invoke("embedding_models");
 }
 
 export async function getSubjects(): Promise<Subject[]> {

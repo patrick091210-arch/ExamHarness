@@ -198,6 +198,7 @@ fn persist_split(
 
 pub fn save_edit(lib: &Library, edit: &QuestionEdit, extract_dir: Option<&Path>) -> AppResult<()> {
     lib.update_question(edit)?;
+    lib.index_question_public(edit.id)?;
     if let Some(dir) = extract_dir {
         let q = lib.load_question(edit.id)?;
         let (rewritten, flags) =
@@ -229,7 +230,11 @@ pub fn save_edit(lib: &Library, edit: &QuestionEdit, extract_dir: Option<&Path>)
     Ok(())
 }
 
-pub fn approve_question(lib: &Library, question_id: i64) -> AppResult<()> {
+pub fn approve_question(
+    lib: &Library,
+    secrets: &dyn SecretStore,
+    question_id: i64,
+) -> AppResult<()> {
     let item = lib.review_item(question_id)?;
     if item.question.images.iter().any(|i| i.missing)
         || item.question.tags.iter().any(|t| t == "missing-image")
@@ -254,6 +259,7 @@ pub fn approve_question(lib: &Library, question_id: i64) -> AppResult<()> {
             lib.set_import_status(import_id, "done", None, true)?;
         }
     }
+    crate::embed::embed_question(lib, secrets, question_id)?;
     Ok(())
 }
 
