@@ -1,6 +1,6 @@
 # APForge
 
-Local AP question bank and exam composer. Milestone 2 adds configurable embeddings, sqlite-vec plus FTS5 hybrid search, and the Question Bank.
+Local AP question bank and exam composer. Milestone 3 adds Exam Studio: blueprint composition, QA, Tectonic compile, and student/teacher export.
 
 ## Run
 
@@ -9,7 +9,7 @@ npm install
 npm run tauri dev
 ```
 
-Mock mode is the default, so Import & Review and Question Bank search work without API keys. Live MinerU, LLM, and embedding keys go in Settings › Accounts and stay in the OS credential store, never in SQLite. Search settings choose hybrid, keyword, or semantic mode and an embedding model such as `text-embedding-3-small`, `bge-m3`, or `nomic-embed-text`.
+Mock mode is the default, so Import & Review, Question Bank search, and Exam Studio compose and export work without API keys. Live MinerU, LLM, and embedding keys go in Settings › Accounts and stay in the OS credential store, never in SQLite. Search settings choose hybrid, keyword, or semantic mode and an embedding model such as `text-embedding-3-small`, `bge-m3`, or `nomic-embed-text`. Compile Preview uses Tectonic when it is installed, otherwise pdflatex.
 
 ## Test
 
@@ -17,7 +17,7 @@ Mock mode is the default, so Import & Review and Question Bank search work witho
 npm test
 ```
 
-The Rust end-to-end tests run the mock ingest path and the mock bank path: embed, filter, hybrid search, edit.
+The Rust end-to-end tests run the mock ingest path, the mock bank path, and the mock compose path: QA, compile a math exam with a figure, and export student PDF, teacher PDF, and a LaTeX zip.
 
 ## macOS delivery
 

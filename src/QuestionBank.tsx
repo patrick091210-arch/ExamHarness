@@ -32,6 +32,7 @@ export function QuestionBank({
   units,
   onGoImport,
   onChanged,
+  onAddToExam,
 }: {
   search: string;
   inspector: boolean;
@@ -39,6 +40,7 @@ export function QuestionBank({
   units: string[];
   onGoImport: () => void;
   onChanged: () => Promise<void>;
+  onAddToExam: (questionId: number) => void;
 }) {
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -278,6 +280,7 @@ export function QuestionBank({
                   await onChanged();
                   setReloadKey((value) => value + 1);
                 }}
+                onAddToExam={() => onAddToExam(selected.id)}
               />
             )}
           </div>
@@ -367,6 +370,7 @@ function BankInspector({
   onCancel,
   onSelectSimilar,
   onSaved,
+  onAddToExam,
 }: {
   question: QuestionRecord;
   subjects: Subject[];
@@ -376,6 +380,7 @@ function BankInspector({
   onCancel: () => void;
   onSelectSimilar: (id: number) => void;
   onSaved: () => Promise<void>;
+  onAddToExam: () => void;
 }) {
   return (
     <div className="bank-detail">
@@ -417,7 +422,7 @@ function BankInspector({
             <button className="btn" type="button" onClick={onEdit}>
               Edit
             </button>
-            <button className="btn" type="button" disabled title="Exam Studio is a later milestone">
+            <button className="btn" type="button" onClick={onAddToExam}>
               Add to Exam
             </button>
           </div>

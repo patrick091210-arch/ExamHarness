@@ -1,13 +1,19 @@
 mod adapters;
 mod commands;
+mod compile;
+mod compose;
 mod db;
 mod embed;
 mod error;
+mod exam_store;
+mod export;
 mod images;
 mod ingest;
 mod keychain;
+mod latex;
 mod menu;
 mod models;
+mod qa;
 mod search;
 mod settings;
 
@@ -47,7 +53,22 @@ pub fn run() {
             commands::embedding_models,
             commands::image_data_url,
             commands::open_settings_window,
-            commands::library_path
+            commands::library_path,
+            commands::parse_exam_request,
+            commands::compose_exam,
+            commands::get_exam,
+            commands::list_exams,
+            commands::reorder_exam_items,
+            commands::replace_exam_item,
+            commands::add_exam_item,
+            commands::remove_exam_item,
+            commands::qa_exam,
+            commands::compile_exam,
+            commands::export_exam,
+            commands::exam_pdf_data_url,
+            commands::exam_history,
+            commands::load_mock_bank,
+            commands::new_exam
         ])
         .run(tauri::generate_context!())
         .expect("error while running APForge");

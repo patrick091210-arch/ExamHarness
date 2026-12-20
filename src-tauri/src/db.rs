@@ -49,6 +49,34 @@ impl Library {
                 params![now()],
             )?;
         }
+        if applied.unwrap_or(0) < 3 {
+            self.add_column_if_missing("exams", "request_text", "TEXT")?;
+            self.add_column_if_missing("exams", "blueprint_json", "TEXT")?;
+            self.add_column_if_missing("exams", "coverage_json", "TEXT")?;
+            self.add_column_if_missing("exams", "failing_question_id", "INTEGER")?;
+            self.add_column_if_missing("exam_items", "reason", "TEXT")?;
+            self.add_column_if_missing("exam_items", "slot", "TEXT")?;
+            self.add_column_if_missing("exam_compiles", "variant", "TEXT")?;
+            self.add_column_if_missing("exam_compiles", "engine", "TEXT")?;
+            self.add_column_if_missing("exam_compiles", "failing_question_id", "INTEGER")?;
+            self.conn.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (3, ?1)",
+                params![now()],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn add_column_if_missing(&self, table: &str, column: &str, decl: &str) -> AppResult<()> {
+        let mut stmt = self.conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let exists = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .filter_map(|r| r.ok())
+            .any(|name| name == column);
+        if !exists {
+            self.conn
+                .execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"), [])?;
+        }
         Ok(())
     }
 

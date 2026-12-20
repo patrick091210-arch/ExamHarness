@@ -17,10 +17,13 @@ import {
   saveSettings,
   setSecret,
 } from "./api";
+import { ExamHistory } from "./ExamHistory";
+import { ExamStudio } from "./ExamStudio";
 import { KatexPreview } from "./KatexPreview";
 import { QuestionBank } from "./QuestionBank";
 import type {
   AppSettings,
+  ExamRecord,
   ImportProgress,
   ImportQueue,
   QuestionEdit,
@@ -57,6 +60,8 @@ function PrimaryWindow() {
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exam, setExam] = useState<ExamRecord | null>(null);
+  const [pendingQuestionId, setPendingQuestionId] = useState<number | null>(null);
 
   const selected = useMemo(() => {
     for (const group of queue) {
@@ -103,6 +108,13 @@ function PrimaryWindow() {
       if (id === "view_history") setWorkspace("history");
       if (id === "approve" && selectedId) void approveSelected();
       if (id === "reveal_bank") setWorkspace("bank");
+      if (id === "new_exam") {
+        setWorkspace("studio");
+        setExam(null);
+      }
+      if (id === "compile") setWorkspace("studio");
+      if (id === "export_pdf") setWorkspace("studio");
+      if (id === "add_to_exam") setWorkspace("studio");
     }).then((fn) => {
       stopMenu = fn;
     });
@@ -147,7 +159,7 @@ function PrimaryWindow() {
       : workspace === "bank"
         ? "Question Bank"
         : workspace === "studio"
-          ? "Exam Studio"
+          ? exam?.title || "Exam Studio"
           : "Exam History";
 
   useEffect(() => {
@@ -222,6 +234,16 @@ function PrimaryWindow() {
               {selected?.question.status === "approved" ? "Approved" : "Approve"}
             </button>
           )}
+          {workspace === "studio" && (
+            <button
+              className="btn-prominent"
+              type="button"
+              disabled={!exam}
+              onClick={() => window.dispatchEvent(new Event("apforge-compile"))}
+            >
+              Compile Preview
+            </button>
+          )}
         </header>
         {error && (
           <p className="status-error error-banner" role="alert">
@@ -250,10 +272,35 @@ function PrimaryWindow() {
             units={units}
             onGoImport={() => setWorkspace("import")}
             onChanged={refresh}
+            onAddToExam={(questionId) => {
+              setPendingQuestionId(questionId);
+              setWorkspace("studio");
+            }}
           />
         )}
-        {workspace === "studio" && <StubEmpty title="Add questions from the bank, then compile a preview." />}
-        {workspace === "history" && <StubEmpty title="Compiled exams appear here." />}
+        {workspace === "studio" && (
+          <ExamStudio
+            inspector={inspector}
+            subjects={subjects}
+            examId={exam?.id ?? null}
+            onExamChange={setExam}
+            pendingQuestionId={pendingQuestionId}
+            onPendingConsumed={() => setPendingQuestionId(null)}
+          />
+        )}
+        {workspace === "history" && (
+          <ExamHistory
+            inspector={inspector}
+            onOpenStudio={(next) => {
+              setExam(next);
+              setWorkspace("studio");
+            }}
+            onNewExam={() => {
+              setExam(null);
+              setWorkspace("studio");
+            }}
+          />
+        )}
         </div>
       </div>
     </div>
@@ -540,14 +587,6 @@ function QuestionEditor({
   );
 }
 
-function StubEmpty({ title }: { title: string }) {
-  return (
-    <div className="empty">
-      <p>{title}</p>
-    </div>
-  );
-}
-
 function SettingsWindow() {
   const panes = ["General", "Library", "Compile", "Search", "Accounts"] as const;
   const [pane, setPane] = useState<(typeof panes)[number]>(
@@ -636,7 +675,12 @@ function SettingsWindow() {
           </p>
         )}
         {settings && pane === "Compile" && (
-          <p className="muted">Compile options arrive with Exam Studio. Timeout stays 120 seconds.</p>
+          <>
+            <p>Compile timeout stays 120 seconds.</p>
+            <p className="muted">
+              APForge invokes Tectonic when it is installed. If Tectonic is missing, it uses pdflatex.
+            </p>
+          </>
         )}
         {settings && pane === "Search" && (
           <>

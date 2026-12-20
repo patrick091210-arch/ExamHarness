@@ -138,3 +138,112 @@ export type ImportProgress = {
 };
 
 export type Workspace = "import" | "bank" | "studio" | "history";
+
+export type ExamBlueprint = {
+  title: string;
+  subject_code: string;
+  units: string[];
+  mcq_count: number;
+  frq_count: number;
+  difficulty: number | null;
+  time_limit_minutes: number | null;
+  must_include_figures: boolean;
+  exclude_recent: boolean;
+  recent_year_cutoff: number;
+  request_text: string | null;
+};
+
+export type CoverageReport = {
+  units: string[];
+  mcq_count: number;
+  frq_count: number;
+  figure_count: number;
+  difficulty_min: number | null;
+  difficulty_max: number | null;
+  notes: string[];
+};
+
+export type ExamItemRecord = {
+  id: number;
+  question_id: number;
+  sort_order: number;
+  points: number | null;
+  reason: string | null;
+  slot: string | null;
+  question: QuestionRecord;
+  stimulus: StimulusGroup | null;
+};
+
+export type ExamRecord = {
+  id: number;
+  uuid: string;
+  title: string;
+  subject_id: number | null;
+  subject_code: string | null;
+  status: string;
+  template: string;
+  time_limit_minutes: number | null;
+  instructions_md: string | null;
+  request_text: string | null;
+  blueprint: ExamBlueprint | null;
+  coverage: CoverageReport | null;
+  failing_question_id: number | null;
+  created_at: string;
+  updated_at: string;
+  items: ExamItemRecord[];
+};
+
+export type QaIssue = {
+  code: string;
+  message: string;
+  question_id: number | null;
+};
+
+export type QaReport = {
+  ok: boolean;
+  issues: QaIssue[];
+};
+
+export type CompileRecord = {
+  id: number;
+  exam_id: number;
+  tectonic_status: string;
+  pdf_rel_path: string | null;
+  log_text: string | null;
+  variant: string | null;
+  engine: string | null;
+  failing_question_id: number | null;
+  compiled_at: string;
+};
+
+export type CompileOutcome = {
+  exam: ExamRecord;
+  qa: QaReport;
+  student: CompileRecord;
+  teacher: CompileRecord;
+  engine: string;
+  repair_attempts: number;
+};
+
+export type ExportOutcome = {
+  exam: ExamRecord;
+  student_pdf: string;
+  teacher_pdf: string;
+  latex_zip: string;
+};
+
+export type HistoryRow = {
+  exam_id: number;
+  title: string;
+  status: string;
+  compiled_at: string | null;
+  compile_status: string | null;
+  engine: string | null;
+  student_pdf: string | null;
+  teacher_pdf: string | null;
+};
+
+export type ComposeRequest = {
+  request_text: string | null;
+  blueprint: ExamBlueprint | null;
+};

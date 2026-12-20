@@ -532,12 +532,130 @@ fieldset.field input[type="radio"] {
   margin: 0;
 }
 
+.studio-layout {
+  display: grid;
+  grid-template-columns: 240px minmax(220px, 0.9fr) minmax(320px, 1.3fr) 240px;
+  min-height: 0;
+  height: 100%;
+}
+
+.studio-layout.inspector-hidden {
+  grid-template-columns: 240px minmax(220px, 0.9fr) minmax(360px, 1.4fr);
+}
+
+.history-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) minmax(280px, 1.1fr) 280px;
+  min-height: 0;
+  height: 100%;
+}
+
+.history-layout.inspector-hidden {
+  grid-template-columns: minmax(280px, 1fr) minmax(280px, 1.1fr);
+}
+
+.studio-request,
+.studio-items {
+  background: var(--bg-content);
+}
+
+.studio-preview {
+  background: var(--bg-exam);
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  overflow: hidden;
+}
+
+.preview-toggle,
+.studio-item-actions,
+.pdf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--separator);
+}
+
+.preview-toggle .btn {
+  white-space: nowrap;
+}
+
+.preview-toggle .btn[aria-selected="true"] {
+  background: var(--bg-selected);
+  font-weight: 700;
+}
+
+.pdf-preview,
+.pdf-empty {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+.pdf-sheet {
+  display: flex;
+  justify-content: center;
+}
+
+.pdf-sheet canvas {
+  display: block;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--separator);
+}
+
+.failing-item {
+  outline: 2px solid var(--status-error);
+}
+
+.compile-log {
+  white-space: pre-wrap;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--label-2);
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.checkbox-row input {
+  width: auto;
+  min-height: 16px;
+}
+
+.studio-busy,
+.studio-add {
+  padding: 8px 12px;
+}
+
+.studio-layout .inspector-pane h3,
+.history-layout h2 {
+  font-size: 15px;
+  line-height: 20px;
+}
+
 @media (max-width: 1100px) {
   .import-layout,
   .import-layout.inspector-hidden,
   .bank-layout,
   .bank-layout.inspector-hidden {
     grid-template-columns: 180px 1fr;
+  }
+  .studio-layout,
+  .studio-layout.inspector-hidden,
+  .history-layout,
+  .history-layout.inspector-hidden {
+    grid-template-columns: 220px 1fr;
+  }
+  .studio-preview,
+  .history-layout .studio-preview {
+    grid-column: 1 / -1;
+    min-height: 280px;
   }
   .bank-layout,
   .bank-layout.inspector-hidden {

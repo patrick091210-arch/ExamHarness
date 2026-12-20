@@ -1,8 +1,12 @@
+use crate::compile::{compile_exam as run_compile, pdf_data_url};
+use crate::compose::{compose_exam as run_compose, parse_request, refresh_coverage, replace_item};
 use crate::db::{default_library_root, Library};
 use crate::embed::embed_approved;
+use crate::export::export_exam as run_export;
 use crate::images::{attach_data_urls, library_image_data_url};
 use crate::ingest::{approve_question, extract_dir_for, run_import, save_edit, IngestContext};
 use crate::keychain::{embedding_account, llm_account, mineru_account, OsKeychain, SecretStore};
+use crate::qa::run_qa;
 use crate::search::{attach_hit_images, search_bank as run_search, similar_questions as run_similar};
 use crate::menu::open_settings;
 use crate::models::*;
@@ -219,4 +223,173 @@ pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn library_path(state: State<AppState>) -> Result<String, String> {
     with_lib(&state, |lib| Ok(lib.root.to_string_lossy().to_string()))
+}
+
+fn attach_exam_images(lib: &Library, exam: &mut ExamRecord) {
+    for item in &mut exam.items {
+        attach_data_urls(lib, &mut item.question.images);
+        if let Some(stim) = item.stimulus.as_mut() {
+            attach_data_urls(lib, &mut stim.images);
+        }
+    }
+}
+
+#[tauri::command]
+pub fn parse_exam_request(
+    state: State<AppState>,
+    request_text: String,
+    blueprint: Option<ExamBlueprint>,
+) -> Result<ExamBlueprint, String> {
+    with_lib(&state, |lib| parse_request(lib, &request_text, blueprint))
+}
+
+#[tauri::command]
+pub fn compose_exam(state: State<AppState>, request: ComposeRequest) -> Result<ExamRecord, String> {
+    let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
+    let mut exam = run_compose(&lib, &state.secrets, &request).map_err(|e| e.to_string())?;
+    attach_exam_images(&lib, &mut exam);
+    Ok(exam)
+}
+
+#[tauri::command]
+pub fn new_exam(state: State<AppState>, title: String) -> Result<ExamRecord, String> {
+    with_lib(&state, |lib| {
+        let id = lib.create_exam(&title, None, "mixed", Some(45), None, None)?;
+        let mut exam = lib.load_exam(id)?;
+        attach_exam_images(lib, &mut exam);
+        Ok(exam)
+    })
+}
+
+#[tauri::command]
+pub fn get_exam(state: State<AppState>, exam_id: i64) -> Result<ExamRecord, String> {
+    with_lib(&state, |lib| {
+        let mut exam = lib.load_exam(exam_id)?;
+        attach_exam_images(lib, &mut exam);
+        Ok(exam)
+    })
+}
+
+#[tauri::command]
+pub fn list_exams(state: State<AppState>) -> Result<Vec<ExamRecord>, String> {
+    with_lib(&state, |lib| {
+        let mut exams = lib.list_exams()?;
+        for exam in &mut exams {
+            attach_exam_images(lib, exam);
+        }
+        Ok(exams)
+    })
+}
+
+#[tauri::command]
+pub fn reorder_exam_items(state: State<AppState>, request: ReorderRequest) -> Result<ExamRecord, String> {
+    with_lib(&state, |lib| {
+        lib.reorder_exam(request.exam_id, &request.question_ids)?;
+        refresh_coverage(lib, request.exam_id)?;
+        let mut exam = lib.load_exam(request.exam_id)?;
+        attach_exam_images(lib, &mut exam);
+        Ok(exam)
+    })
+}
+
+#[tauri::command]
+pub fn replace_exam_item(state: State<AppState>, request: ReplaceRequest) -> Result<ExamRecord, String> {
+    let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
+    replace_item(
+        &lib,
+        &state.secrets,
+        request.exam_id,
+        request.question_id,
+        request.harder,
+    )
+    .map_err(|e| e.to_string())?;
+    refresh_coverage(&lib, request.exam_id).map_err(|e| e.to_string())?;
+    let mut exam = lib.load_exam(request.exam_id).map_err(|e| e.to_string())?;
+    attach_exam_images(&lib, &mut exam);
+    Ok(exam)
+}
+
+#[tauri::command]
+pub fn add_exam_item(state: State<AppState>, request: ExamItemEdit) -> Result<ExamRecord, String> {
+    with_lib(&state, |lib| {
+        lib.add_exam_question(request.exam_id, request.question_id, "Added from the bank.")?;
+        refresh_coverage(lib, request.exam_id)?;
+        let mut exam = lib.load_exam(request.exam_id)?;
+        attach_exam_images(lib, &mut exam);
+        Ok(exam)
+    })
+}
+
+#[tauri::command]
+pub fn remove_exam_item(state: State<AppState>, request: ExamItemEdit) -> Result<ExamRecord, String> {
+    with_lib(&state, |lib| {
+        lib.remove_exam_question(request.exam_id, request.question_id)?;
+        refresh_coverage(lib, request.exam_id)?;
+        let mut exam = lib.load_exam(request.exam_id)?;
+        attach_exam_images(lib, &mut exam);
+        Ok(exam)
+    })
+}
+
+#[tauri::command]
+pub fn qa_exam(state: State<AppState>, exam_id: i64) -> Result<QaReport, String> {
+    with_lib(&state, |lib| {
+        let exam = lib.load_exam(exam_id)?;
+        run_qa(lib, &exam)
+    })
+}
+
+#[tauri::command]
+pub fn compile_exam(state: State<AppState>, exam_id: i64) -> Result<CompileOutcome, String> {
+    let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
+    let mut outcome = run_compile(&lib, &state.secrets, exam_id).map_err(|e| e.to_string())?;
+    attach_exam_images(&lib, &mut outcome.exam);
+    Ok(outcome)
+}
+
+#[tauri::command]
+pub fn export_exam(state: State<AppState>, exam_id: i64) -> Result<ExportOutcome, String> {
+    let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
+    let mut outcome = run_export(&lib, &state.secrets, exam_id).map_err(|e| e.to_string())?;
+    attach_exam_images(&lib, &mut outcome.exam);
+    Ok(outcome)
+}
+
+#[tauri::command]
+pub fn exam_pdf_data_url(
+    state: State<AppState>,
+    exam_id: i64,
+    variant: String,
+) -> Result<Option<String>, String> {
+    with_lib(&state, |lib| pdf_data_url(lib, exam_id, &variant))
+}
+
+#[tauri::command]
+pub fn exam_history(state: State<AppState>) -> Result<Vec<HistoryRow>, String> {
+    with_lib(&state, |lib| lib.exam_history())
+}
+
+#[tauri::command]
+pub fn load_mock_bank(state: State<AppState>) -> Result<usize, String> {
+    let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
+    lib.put_setting("adapter_mode", "mock")
+        .map_err(|e| e.to_string())?;
+    let source = lib.root.join("mock-calc-bc-sample.pdf");
+    std::fs::write(&source, b"%PDF-mock").map_err(|e| e.to_string())?;
+    let ctx = IngestContext {
+        lib: &lib,
+        secrets: &state.secrets,
+    };
+    let import_id = run_import(&ctx, &source, |_| {}).map_err(|e| e.to_string())?;
+    let items = lib
+        .review_items_for_import(import_id)
+        .map_err(|e| e.to_string())?;
+    let mut approved = 0usize;
+    for item in items {
+        if approve_question(&lib, &state.secrets, item.question.id).is_ok() {
+            approved += 1;
+        }
+    }
+    embed_approved(&lib, &state.secrets).map_err(|e| e.to_string())?;
+    Ok(approved)
 }

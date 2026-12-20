@@ -26,8 +26,8 @@ pub fn install_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     )?;
 
     let import = MenuItem::with_id(app, "import", "Import…", true, Some("CmdOrCtrl+I"))?;
-    let new_exam = MenuItem::with_id(app, "new_exam", "New Exam", false, Some("CmdOrCtrl+N"))?;
-    let export_pdf = MenuItem::with_id(app, "export_pdf", "Export PDF…", false, None::<&str>)?;
+    let new_exam = MenuItem::with_id(app, "new_exam", "New Exam", true, Some("CmdOrCtrl+N"))?;
+    let export_pdf = MenuItem::with_id(app, "export_pdf", "Export PDF…", true, None::<&str>)?;
     let close = PredefinedMenuItem::close_window(app, Some("Close"))?;
     let file_menu = Submenu::with_items(
         app,
@@ -91,9 +91,9 @@ pub fn install_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         ],
     )?;
 
-    let compile = MenuItem::with_id(app, "compile", "Compile Preview", false, Some("CmdOrCtrl+R"))?;
+    let compile = MenuItem::with_id(app, "compile", "Compile Preview", true, Some("CmdOrCtrl+R"))?;
     let approve = MenuItem::with_id(app, "approve", "Approve Question", true, None::<&str>)?;
-    let add_to_exam = MenuItem::with_id(app, "add_to_exam", "Add to Exam", false, None::<&str>)?;
+    let add_to_exam = MenuItem::with_id(app, "add_to_exam", "Add to Exam", true, None::<&str>)?;
     let reveal = MenuItem::with_id(app, "reveal_bank", "Reveal in Bank", true, None::<&str>)?;
     let exam_menu = Submenu::with_items(
         app,
