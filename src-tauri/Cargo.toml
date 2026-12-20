@@ -1,0 +1,48 @@
+[package]
+name = "apforge"
+version = "0.1.0"
+description = "APForge — local AP question bank"
+authors = ["APForge"]
+edition = "2021"
+
+[lib]
+name = "apforge_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+sqlite-vec = "0.1.6"
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "blocking"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+thiserror = "2"
+keyring = { version = "3", features = ["apple-native", "linux-native", "sync-secret-service"] }
+dirs = "6"
+regex = "1"
+base64 = "0.22"
+hex = "0.4"
+walkdir = "2"
+once_cell = "1"
+
+[dev-dependencies]
+tempfile = "3"
+mockito = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

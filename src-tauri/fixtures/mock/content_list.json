@@ -1,0 +1,6 @@
+[
+  {"type": "text", "text": "AP Calculus BC — Unit 3 sample"},
+  {"type": "image", "img_path": "images/velocity.png", "caption": "Velocity versus time for the particle"},
+  {"type": "image", "img_path": "images/lowres.png", "caption": "Low-resolution sketch of a slope field"},
+  {"type": "image", "img_path": "images/missing-lab.png", "caption": "Missing lab photo"}
+]
