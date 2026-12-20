@@ -207,32 +207,55 @@ pub struct EngineAvailability {
 
 pub fn tectonic_binary() -> Option<PathBuf> {
     if let Ok(explicit) = std::env::var("APFORGE_TECTONIC") {
-        let path = PathBuf::from(explicit);
-        if path.is_file() {
+        if let Some(path) = existing_file(PathBuf::from(explicit)) {
             return Some(path);
         }
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             for name in ["tectonic", "tectonic-aarch64-apple-darwin"] {
-                let candidate = dir.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
+                if let Some(path) = existing_file(dir.join(name)) {
+                    return Some(path);
                 }
             }
         }
     }
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for name in [
-        "binaries/tectonic-aarch64-apple-darwin",
-        "binaries/tectonic",
-    ] {
-        let candidate = manifest.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
+    for root in tectonic_dev_roots() {
+        for name in ["tectonic-aarch64-apple-darwin", "tectonic"] {
+            if let Some(path) = existing_file(root.join(name)) {
+                return Some(path);
+            }
         }
     }
-    system_engine("tectonic")
+    system_engine("tectonic").and_then(existing_file)
+}
+
+fn existing_file(path: PathBuf) -> Option<PathBuf> {
+    if path.is_file() {
+        Some(path.canonicalize().unwrap_or(path))
+    } else {
+        None
+    }
+}
+
+fn tectonic_dev_roots() -> Vec<PathBuf> {
+    let mut roots = vec![
+        PathBuf::from("binaries"),
+        PathBuf::from("src-tauri/binaries"),
+    ];
+    if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
+        roots.push(PathBuf::from(manifest).join("binaries"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir = exe.parent().map(Path::to_path_buf);
+        for _ in 0..6 {
+            let Some(current) = dir else { break };
+            roots.push(current.join("binaries"));
+            roots.push(current.join("src-tauri").join("binaries"));
+            dir = current.parent().map(Path::to_path_buf);
+        }
+    }
+    roots
 }
 
 fn system_engine(name: &str) -> Option<PathBuf> {

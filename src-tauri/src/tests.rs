@@ -641,6 +641,25 @@ fn smoke_mock_import_review_bank_compose_compile_export() {
     assert!(std::path::Path::new(&exported.latex_zip).exists());
 }
 
+#[test]
+fn mock_fixture_path_does_not_contain_build_checkout() {
+    let path = crate::adapters::mock::fixture_dir();
+    let rendered = path.to_string_lossy();
+    let manifest = env!("CARGO_MANIFEST_DIR");
+    let checkout = std::path::Path::new(manifest)
+        .parent()
+        .expect("crate lives in the repository checkout")
+        .to_string_lossy();
+    assert!(
+        !rendered.contains(manifest) && !rendered.contains(checkout.as_ref()),
+        "mock fixture path must not contain the build checkout, got {rendered}"
+    );
+    assert!(
+        path.join("full.md").is_file() && path.join("content_list.json").is_file(),
+        "mock fixtures should be readable from {rendered}"
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_keychain_roundtrip() {
