@@ -7,6 +7,7 @@ mod embed;
 mod error;
 mod exam_store;
 mod export;
+mod http;
 mod images;
 mod ingest;
 mod keychain;

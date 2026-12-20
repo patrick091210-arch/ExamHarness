@@ -1,5 +1,6 @@
 use super::MinerUParser;
 use crate::error::{AppError, AppResult};
+use crate::http::{blocking_client, ensure_success, read_json, require_endpoint};
 use crate::models::ParsedDocument;
 use reqwest::blocking::{multipart, Client};
 use serde_json::{json, Value};
@@ -48,10 +49,8 @@ pub fn parse_cloud_v4(
             "Add a MinerU API key in Settings › Accounts, or switch to Mock mode.",
         ));
     }
-    let base = normalize_cloud_base(endpoint);
-    let client = Client::builder()
-        .timeout(Duration::from_secs(120))
-        .build()?;
+    let base = normalize_cloud_base(&require_endpoint(endpoint, "MinerU")?);
+    let client = blocking_client(Duration::from_secs(120))?;
     let file_name = source
         .file_name()
         .and_then(|n| n.to_str())
@@ -62,13 +61,13 @@ pub fn parse_cloud_v4(
         "enable_formula": true,
         "enable_table": true
     });
-    let apply: Value = client
-        .post(format!("{base}/api/v4/file-urls/batch"))
-        .bearer_auth(token)
-        .json(&body)
-        .send()?
-        .error_for_status()?
-        .json()?;
+    let apply: Value = read_json(
+        client
+            .post(format!("{base}/api/v4/file-urls/batch"))
+            .bearer_auth(token)
+            .json(&body)
+            .send()?,
+    )?;
     if apply.get("code").and_then(|c| c.as_i64()).unwrap_or(-1) != 0 {
         return Err(AppError::msg(format!(
             "MinerU did not issue an upload URL: {}",
@@ -84,14 +83,10 @@ pub fn parse_cloud_v4(
         .and_then(|v| v.as_str())
         .ok_or_else(|| AppError::msg("MinerU response was missing a file upload URL."))?;
     let bytes = fs::read(source)?;
-    client
-        .put(upload_url)
-        .body(bytes)
-        .send()?
-        .error_for_status()?;
+    ensure_success(client.put(upload_url).body(bytes).send()?)?;
 
     let zip_url = poll_batch(&client, &base, token, batch_id, file_name)?;
-    let zip_bytes = client.get(&zip_url).send()?.error_for_status()?.bytes()?;
+    let zip_bytes = ensure_success(client.get(&zip_url).send()?)?.bytes()?;
     extract_zip_bytes(&zip_bytes, work_dir)?;
     load_parsed(work_dir)
 }
@@ -105,12 +100,12 @@ fn poll_batch(
 ) -> AppResult<String> {
     let deadline = Instant::now() + Duration::from_secs(300);
     loop {
-        let payload: Value = client
-            .get(format!("{base}/api/v4/extract-results/batch/{batch_id}"))
-            .bearer_auth(token)
-            .send()?
-            .error_for_status()?
-            .json()?;
+        let payload: Value = read_json(
+            client
+                .get(format!("{base}/api/v4/extract-results/batch/{batch_id}"))
+                .bearer_auth(token)
+                .send()?,
+        )?;
         let results = payload["data"]["extract_result"]
             .as_array()
             .cloned()
@@ -157,10 +152,9 @@ fn parse_custom_local(
     source: &Path,
     work_dir: &Path,
 ) -> AppResult<ParsedDocument> {
-    let client = Client::builder()
-        .timeout(Duration::from_secs(300))
-        .build()?;
-    let candidates = local_urls(endpoint);
+    let endpoint = require_endpoint(endpoint, "MinerU")?;
+    let client = blocking_client(Duration::from_secs(300))?;
+    let candidates = local_urls(&endpoint);
     let mut last_err = AppError::msg("The custom MinerU endpoint did not accept the file.");
     for url in candidates {
         match post_local(&client, &url, token, source) {
@@ -201,13 +195,11 @@ fn post_local(
             req = req.bearer_auth(token);
         }
     }
-    let response = req.send()?;
-    if !response.status().is_success() {
-        return Err(AppError::msg(format!(
-            "Custom MinerU endpoint {url} returned HTTP {} for {file_name}.",
-            response.status()
-        )));
-    }
+    let response = ensure_success(req.send()?).map_err(|err| {
+        AppError::msg(format!(
+            "Custom MinerU endpoint {url} failed for {file_name}. {err}"
+        ))
+    })?;
     Ok(response.bytes()?.to_vec())
 }
 

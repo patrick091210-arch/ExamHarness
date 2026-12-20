@@ -655,3 +655,102 @@ fn macos_keychain_roundtrip() {
     store.delete_secret(account).expect("Keychain delete");
     assert!(store.get_secret(account).unwrap().is_none());
 }
+
+#[test]
+fn live_html_response_reports_status_and_excerpt() {
+    use crate::adapters::mineru::parse_cloud_v4;
+
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("sample.pdf");
+    fs::write(&source, b"%PDF-cloud").unwrap();
+    let mut server = mockito::Server::new();
+    let mock = server
+        .mock("POST", "/api/v4/file-urls/batch")
+        .with_status(200)
+        .with_header("content-type", "text/html")
+        .with_body("<html><body>gateway timeout</body></html>")
+        .create();
+
+    let err = parse_cloud_v4(&server.url(), "test-token", &source, &dir.path().join("extract"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        !err.contains("error decoding response body"),
+        "opaque decode error leaked: {err}"
+    );
+    assert!(err.contains("HTTP 200"), "{err}");
+    assert!(err.contains("gateway timeout"), "{err}");
+    mock.assert();
+}
+
+#[test]
+fn live_gzip_json_response_decodes() {
+    use crate::adapters::embed::LiveEmbedder;
+    use crate::adapters::EmbeddingProvider;
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder
+        .write_all(br#"{"data":[{"index":0,"embedding":[1.0,0.0,0.0,0.0]}]}"#)
+        .unwrap();
+    let gz = encoder.finish().unwrap();
+
+    let mut server = mockito::Server::new();
+    let mock = server
+        .mock("POST", "/v1/embeddings")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_header("content-encoding", "gzip")
+        .with_body(gz)
+        .create();
+    let embedder = LiveEmbedder {
+        endpoint: server.url(),
+        model: "nomic-embed-text".into(),
+        api_key: String::new(),
+        dimensions: 4,
+        requires_key: false,
+    };
+    let vectors = embedder.embed(&["particle velocity".into()]).unwrap();
+    assert_eq!(vectors[0].len(), 4);
+    mock.assert();
+}
+
+#[test]
+fn live_mineru_missing_key_fails_without_http() {
+    use crate::adapters::mineru::parse_cloud_v4;
+    use std::time::Instant;
+
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("sample.pdf");
+    fs::write(&source, b"%PDF-cloud").unwrap();
+    let started = Instant::now();
+    let err = parse_cloud_v4("https://mineru.net", "  ", &source, &dir.path().join("extract"))
+        .unwrap_err()
+        .to_string();
+    assert!(started.elapsed().as_secs() < 2, "missing key should fail immediately");
+    assert!(err.contains("MinerU API key"), "{err}");
+}
+
+#[test]
+fn live_http_401_reports_status_and_excerpt() {
+    use crate::adapters::mineru::parse_cloud_v4;
+
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("sample.pdf");
+    fs::write(&source, b"%PDF-cloud").unwrap();
+    let mut server = mockito::Server::new();
+    let mock = server
+        .mock("POST", "/api/v4/file-urls/batch")
+        .with_status(401)
+        .with_header("content-type", "text/plain")
+        .with_body("login required")
+        .create();
+    let err = parse_cloud_v4(&server.url(), "bad-token", &source, &dir.path().join("extract"))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("HTTP 401"), "{err}");
+    assert!(err.contains("login required"), "{err}");
+    mock.assert();
+}

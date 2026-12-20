@@ -1,6 +1,6 @@
 use super::EmbeddingProvider;
 use crate::error::{AppError, AppResult};
-use reqwest::blocking::Client;
+use crate::http::{blocking_client, read_json, require_endpoint};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -22,10 +22,9 @@ impl EmbeddingProvider for LiveEmbedder {
                 "Add an embedding API key in Settings › Accounts, or switch to a local model.",
             ));
         }
-        let client = Client::builder()
-            .timeout(Duration::from_secs(120))
-            .build()?;
-        let url = embeddings_url(&self.endpoint);
+        let endpoint = require_endpoint(&self.endpoint, "embedding")?;
+        let client = blocking_client(Duration::from_secs(120))?;
+        let url = embeddings_url(&endpoint);
         let mut request = client.post(url).json(&json!({
             "model": self.model,
             "input": texts,
@@ -33,7 +32,7 @@ impl EmbeddingProvider for LiveEmbedder {
         if !self.api_key.trim().is_empty() {
             request = request.bearer_auth(self.api_key.trim());
         }
-        let response: Value = request.send()?.error_for_status()?.json()?;
+        let response: Value = read_json(request.send()?)?;
         parse_embeddings_response(&response, texts.len(), self.dimensions)
     }
 
