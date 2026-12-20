@@ -157,7 +157,25 @@ fn check_numbering(source: &str, exam: &ExamRecord, issues: &mut Vec<QaIssue>) {
                 &format!("Multiple-choice numbering is missing question {n}."),
                 None,
             ));
+            continue;
         }
+        let separated = format!("\\par\n\\noindent\\textbf{{{n}.}}");
+        if !source.contains(&separated) {
+            issues.push(issue(
+                "numbering",
+                &format!("Question {n} is not a separate numbered item."),
+                None,
+            ));
+        }
+    }
+    if source.contains("Questions 1 and 2.\n\\vspace")
+        || source.contains("Questions 1 and 2.\n\\noindent")
+    {
+        issues.push(issue(
+            "numbering",
+            "The stimulus is not separated from the first question.",
+            None,
+        ));
     }
 }
 

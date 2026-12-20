@@ -155,16 +155,17 @@ fn write_items(
                 body.push_str(&escape_text(stim.title.as_deref().unwrap_or("Stimulus")));
                 body.push_str("}\\par\n");
                 body.push_str(&markdown_to_latex(&stim.body_md, exam));
-                body.push_str("\n\\vspace{0.6em}\n");
+                body.push_str("\\par\n\\vspace{0.6em}\n");
             }
         }
+        body.push_str("\\par\n");
         body.push_str(&format!(
             "\\noindent\\textbf{{{}.}} ",
             index + 1
         ));
         body.push_str(&format!("% QID:{}\n", item.question_id));
         body.push_str(&markdown_to_latex(&item.question.stem_md, exam));
-        body.push('\n');
+        body.push_str("\\par\n");
         if item.question.kind == "mcq" {
             body.push_str("\\begin{enumerate}[label=(\\Alph*)]\n");
             for choice in &item.question.choices {

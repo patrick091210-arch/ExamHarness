@@ -484,6 +484,21 @@ fn mock_compose_qa_compile_and_export() {
 
     let qa = run_qa(&lib, &exam).unwrap();
     assert!(qa.ok, "QA issues: {:?}", qa.issues);
+    let rendered = crate::latex::render_exam(&lib, &exam).unwrap();
+    let student_tex = fs::read_to_string(&rendered.student_tex).unwrap();
+    assert!(
+        student_tex.contains("Use the graph for Questions 1 and 2.\\par"),
+        "stimulus should end as its own paragraph"
+    );
+    assert!(
+        student_tex.contains("\\par\n\\noindent\\textbf{1.}"),
+        "question 1 should start as its own numbered item"
+    );
+    assert!(
+        !student_tex.contains("Questions 1 and 2.\n\\vspace")
+            && !student_tex.contains("Questions 1 and 2. 1."),
+        "question 1 must not be jammed into the stimulus sentence"
+    );
 
     let engine = detect_engine().expect("Tectonic or pdflatex must be available");
     let compiled = compile_exam(&lib, &secrets, exam.id).unwrap();
