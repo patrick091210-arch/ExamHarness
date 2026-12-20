@@ -460,13 +460,17 @@ textarea:focus-visible,
 .thumb {
   width: 56px;
   height: 40px;
-  object-fit: cover;
+  object-fit: contain;
   background: #fff;
   border: 1px solid var(--separator);
 }
 
 .stem-cell {
   max-width: 420px;
+}
+
+.stem-cell .katex {
+  font-size: 1.05em;
 }
 
 .stem-cell .figure,
