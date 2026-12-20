@@ -5,10 +5,12 @@ import type { ExamRecord, HistoryRow } from "./types";
 
 export function ExamHistory({
   inspector,
+  search,
   onOpenStudio,
   onNewExam,
 }: {
   inspector: boolean;
+  search: string;
   onOpenStudio: (exam: ExamRecord) => void;
   onNewExam: () => void;
 }) {
@@ -17,7 +19,10 @@ export function ExamHistory({
   const [variant, setVariant] = useState<"student" | "teacher">("student");
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const selected = rows.find((row) => row.exam_id === selectedId) ?? null;
+  const visible = rows.filter((row) =>
+    `${row.title} ${row.compile_status || row.status}`.toLowerCase().includes(search.toLowerCase()),
+  );
+  const selected = visible.find((row) => row.exam_id === selectedId) ?? visible[0] ?? null;
 
   async function refresh() {
     const next = await examHistory();
@@ -30,14 +35,14 @@ export function ExamHistory({
   }, []);
 
   useEffect(() => {
-    if (!selectedId) {
+    if (!selected) {
       setPdfUrl(null);
       return;
     }
-    examPdfDataUrl(selectedId, variant)
+    examPdfDataUrl(selected.exam_id, variant)
       .then(setPdfUrl)
       .catch(() => setPdfUrl(null));
-  }, [selectedId, variant]);
+  }, [selected, variant]);
 
   if (!rows.length) {
     return (
@@ -54,6 +59,9 @@ export function ExamHistory({
   return (
     <div className={`history-layout ${inspector ? "" : "inspector-hidden"}`}>
       <div className="pane">
+        {visible.length === 0 && (
+          <p className="empty">No exams match this search. Clear the search field to see every compile.</p>
+        )}
         <table className="bank-table">
           <thead>
             <tr>
@@ -63,12 +71,19 @@ export function ExamHistory({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {visible.map((row) => (
               <tr
                 key={row.exam_id}
-                aria-selected={selectedId === row.exam_id}
-                className={selectedId === row.exam_id ? "selected" : ""}
+                aria-selected={selected?.exam_id === row.exam_id}
+                className={selected?.exam_id === row.exam_id ? "selected" : ""}
+                tabIndex={0}
                 onClick={() => setSelectedId(row.exam_id)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setSelectedId(row.exam_id);
+                  }
+                }}
               >
                 <td>{row.title}</td>
                 <td>{formatWhen(row.compiled_at)}</td>

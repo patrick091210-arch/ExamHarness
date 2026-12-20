@@ -31,3 +31,7 @@ src-tauri/gen
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+
+# Downloaded Tectonic sidecar (fetched by scripts/fetch-tectonic.sh)
+src-tauri/binaries/tectonic
+src-tauri/binaries/tectonic-*

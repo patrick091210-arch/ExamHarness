@@ -13,9 +13,8 @@ pub trait SecretStore: Send + Sync {
     }
 }
 
-/// OS keychain adapter. On macOS this talks to Keychain. On Linux it uses the
-/// platform credential store when one is available. This VM is not macOS, so a
-/// successful call here is not a Keychain verification.
+/// OS credential store. On macOS this talks to Keychain. A successful call is a
+/// Keychain check only when the process is running on macOS.
 pub struct OsKeychain;
 
 impl SecretStore for OsKeychain {

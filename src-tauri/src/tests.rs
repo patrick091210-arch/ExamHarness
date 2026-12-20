@@ -528,3 +528,130 @@ fn mock_compose_qa_compile_and_export() {
     assert!(history.iter().any(|row| row.exam_id == exam.id));
     assert!(lib.secrets_in_sqlite().unwrap().is_empty());
 }
+
+#[test]
+fn first_launch_defaults_to_mock_without_keys() {
+    use crate::onboarding::{complete_onboarding, init_default_library, onboarding_state};
+
+    let (_dir, lib, secrets) = open_temp_lib();
+    init_default_library(&lib).unwrap();
+    let state = onboarding_state(&lib, &secrets).unwrap();
+    assert!(!state.complete);
+    assert_eq!(state.adapter_mode, "mock");
+    assert_eq!(state.connectivity, "mock");
+    assert_eq!(state.default_template, "mixed");
+    assert!(
+        lib.root.join("templates").join("default-mixed.txt").exists(),
+        "default template marker should be written"
+    );
+
+    let finished = complete_onboarding(&lib, &secrets, true, "mixed").unwrap();
+    assert!(finished.complete);
+    assert_eq!(finished.adapter_mode, "mock");
+    let settings = load_settings(&lib, &secrets).unwrap();
+    assert!(settings.onboarding_complete);
+    assert_eq!(settings.adapter_mode, "mock");
+    assert!(lib.secrets_in_sqlite().unwrap().is_empty());
+}
+
+#[test]
+fn bundled_tectonic_is_detected() {
+    use crate::compile::{detect_engine, tectonic_binary};
+    let path = tectonic_binary().expect("bundled or PATH Tectonic");
+    assert!(path.exists(), "tectonic path {}", path.display());
+    assert_eq!(detect_engine().unwrap(), "tectonic");
+}
+
+#[test]
+fn compile_settings_can_request_xelatex_when_missing() {
+    use crate::compile::detect_engine_with;
+    if crate::compile::engine_availability().xelatex {
+        assert_eq!(detect_engine_with("xelatex").unwrap(), "xelatex");
+    } else {
+        let err = detect_engine_with("xelatex").unwrap_err().to_string();
+        assert!(err.contains("XeLaTeX"), "{err}");
+    }
+}
+
+#[test]
+fn smoke_mock_import_review_bank_compose_compile_export() {
+    use crate::compile::compile_exam;
+    use crate::compose::compose_exam;
+    use crate::export::export_exam;
+    use crate::models::{BankSearchQuery, ComposeRequest};
+    use crate::onboarding::init_default_library;
+    use crate::search::search_bank;
+
+    let (dir, lib, secrets) = open_temp_lib();
+    init_default_library(&lib).unwrap();
+    lib.put_setting("adapter_mode", "mock").unwrap();
+    let source = dir.path().join("calc-bc-sample.pdf");
+    fs::write(&source, b"%PDF-mock").unwrap();
+    let ctx = IngestContext {
+        lib: &lib,
+        secrets: &secrets,
+    };
+    let import_id = run_import(&ctx, &source, |_| {}).unwrap();
+    let items = lib.review_items_for_import(import_id).unwrap();
+    assert!(!items.is_empty(), "import should produce review items");
+    let mut approved = 0usize;
+    for item in &items {
+        if approve_question(&lib, &secrets, item.question.id).is_ok() {
+            approved += 1;
+        }
+    }
+    assert!(approved >= 4, "review should approve the mock bank items");
+    crate::embed::embed_approved(&lib, &secrets).unwrap();
+
+    let hits = search_bank(
+        &lib,
+        &secrets,
+        &BankSearchQuery {
+            query: "acceleration of the particle".into(),
+            subject_id: None,
+            unit: None,
+            kind: None,
+            has_image: None,
+            difficulty: None,
+            mode: Some("hybrid".into()),
+            sort: None,
+            sort_dir: None,
+        },
+    )
+    .unwrap();
+    assert!(!hits.is_empty(), "bank search should find approved items");
+
+    let exam = compose_exam(
+        &lib,
+        &secrets,
+        &ComposeRequest {
+            request_text: Some(
+                "AP Calculus BC unit 3, 2 MCQ, 1 FRQ, difficulty 3, 45 minutes, include figures, exclude recent items"
+                    .into(),
+            ),
+            blueprint: None,
+        },
+    )
+    .unwrap();
+    let compiled = compile_exam(&lib, &secrets, exam.id).unwrap();
+    assert_eq!(compiled.student.tectonic_status, "succeeded");
+    let exported = export_exam(&lib, &secrets, exam.id).unwrap();
+    assert!(std::path::Path::new(&exported.student_pdf).exists());
+    assert!(std::path::Path::new(&exported.teacher_pdf).exists());
+    assert!(std::path::Path::new(&exported.latex_zip).exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_keychain_roundtrip() {
+    use crate::keychain::OsKeychain;
+    let store = OsKeychain;
+    let account = "m4_keychain_probe";
+    store
+        .set_secret(account, "probe-value-not-a-real-key")
+        .expect("Keychain write");
+    let read = store.get_secret(account).expect("Keychain read");
+    assert_eq!(read.as_deref(), Some("probe-value-not-a-real-key"));
+    store.delete_secret(account).expect("Keychain delete");
+    assert!(store.get_secret(account).unwrap().is_none());
+}

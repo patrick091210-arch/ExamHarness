@@ -120,6 +120,24 @@ pub struct AppSettings {
     pub embedding_model: String,
     pub embedding_endpoint: String,
     pub embedding_key_saved: bool,
+    pub compile_engine: String,
+    pub tectonic_timeout_sec: i64,
+    pub default_template: String,
+    pub onboarding_complete: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OnboardingState {
+    pub complete: bool,
+    pub adapter_mode: String,
+    pub mineru_key_saved: bool,
+    pub llm_key_saved: bool,
+    pub embedding_key_saved: bool,
+    pub connectivity: String,
+    pub connectivity_detail: String,
+    pub default_template: String,
+    pub tectonic_available: bool,
+    pub xelatex_available: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

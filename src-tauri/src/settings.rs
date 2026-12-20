@@ -35,6 +35,20 @@ pub fn load_settings(lib: &Library, secrets: &dyn SecretStore) -> AppResult<AppS
             .get_setting("embedding_endpoint")?
             .unwrap_or_else(|| "https://api.openai.com".into()),
         embedding_key_saved: secrets.has_secret(embedding_account()).unwrap_or(false),
+        compile_engine: lib
+            .get_setting("compile_engine")?
+            .unwrap_or_else(|| "auto".into()),
+        tectonic_timeout_sec: lib
+            .get_setting("tectonic_timeout_sec")?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(120),
+        default_template: lib
+            .get_setting("default_template")?
+            .unwrap_or_else(|| "mixed".into()),
+        onboarding_complete: lib
+            .get_setting("onboarding_complete")?
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false),
     })
 }
 
@@ -50,6 +64,22 @@ pub fn save_public_settings(lib: &Library, settings: &AppSettings) -> AppResult<
     lib.put_setting("search_mode", &settings.search_mode)?;
     lib.put_setting("embedding_model", &settings.embedding_model)?;
     lib.put_setting("embedding_endpoint", &settings.embedding_endpoint)?;
+    let engine = match settings.compile_engine.as_str() {
+        "tectonic" | "xelatex" | "pdflatex" | "auto" => settings.compile_engine.as_str(),
+        _ => "auto",
+    };
+    lib.put_setting("compile_engine", engine)?;
+    let timeout = settings.tectonic_timeout_sec.clamp(5, 600);
+    lib.put_setting("tectonic_timeout_sec", &timeout.to_string())?;
+    let template = match settings.default_template.as_str() {
+        "ap_mcq" | "ap_frq" | "mixed" => settings.default_template.as_str(),
+        _ => "mixed",
+    };
+    lib.put_setting("default_template", template)?;
+    lib.put_setting(
+        "onboarding_complete",
+        if settings.onboarding_complete { "1" } else { "0" },
+    )?;
     let model_id = lib.upsert_embedding_model(
         &settings.embedding_model,
         crate::adapters::embed::dimensions_for(&settings.embedding_model) as i64,
