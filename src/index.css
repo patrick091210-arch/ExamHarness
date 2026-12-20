@@ -155,7 +155,7 @@ textarea:focus-visible,
 }
 
 .toolbar input[type="search"] {
-  width: 180px;
+  width: 240px;
   min-height: 28px;
   border: 1px solid var(--separator);
   border-radius: 6px;
@@ -388,13 +388,164 @@ textarea:focus-visible,
   z-index: 1;
 }
 
+.bank-layout {
+  display: grid;
+  grid-template-columns: 1fr 320px;
+  min-height: 0;
+  height: 100%;
+}
+
+.bank-layout.inspector-hidden {
+  grid-template-columns: 1fr;
+}
+
+.bank-table-pane {
+  overflow: auto;
+}
+
+.bank-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.bank-table th,
+.bank-table td {
+  text-align: left;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--separator);
+  vertical-align: top;
+  font-size: 13px;
+  line-height: 16px;
+}
+
+.bank-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-content);
+  font-weight: 700;
+  z-index: 1;
+}
+
+.bank-table tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--bg-window) 70%, var(--bg-content));
+}
+
+.bank-table tbody tr.selected,
+.bank-table tbody tr[aria-selected="true"] {
+  background: var(--bg-selected);
+}
+
+.bank-table tbody tr {
+  cursor: pointer;
+  min-height: 28px;
+}
+
+.bank-table tbody tr:hover {
+  background: var(--bg-selected);
+}
+
+.sort-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-weight: 700;
+  cursor: pointer;
+  min-height: 28px;
+}
+
+.thumb-cell {
+  width: 72px;
+}
+
+.thumb {
+  width: 56px;
+  height: 40px;
+  object-fit: contain;
+  background: #fff;
+  border: 1px solid var(--separator);
+}
+
+.stem-cell {
+  max-width: 420px;
+}
+
+.stem-cell .katex {
+  font-size: 1.05em;
+}
+
+.stem-cell .figure,
+.stem-cell img {
+  display: none;
+}
+
+.inspector-body {
+  padding: 16px;
+}
+
+.inspector-body h2,
+.bank-detail h2 {
+  font-size: 15px;
+  line-height: 20px;
+  margin: 0 0 8px;
+}
+
+.bank-detail h3 {
+  font-size: 13px;
+  line-height: 16px;
+  margin: 16px 0 8px;
+}
+
+.detail-preview {
+  background: var(--bg-exam);
+  padding: 12px;
+  margin: 8px 0 12px;
+}
+
+.bank-status {
+  padding: 8px 12px;
+}
+
+.bank-inspector .figure img {
+  max-width: 100%;
+}
+
+fieldset.field {
+  border: 0;
+  padding: 0;
+  margin: 0 0 12px;
+}
+
+fieldset.field legend {
+  margin-bottom: 8px;
+}
+
+fieldset.field label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+fieldset.field input[type="radio"] {
+  width: auto;
+  min-height: 16px;
+  margin: 0;
+}
+
 @media (max-width: 1100px) {
   .import-layout,
-  .import-layout.inspector-hidden {
+  .import-layout.inspector-hidden,
+  .bank-layout,
+  .bank-layout.inspector-hidden {
     grid-template-columns: 180px 1fr;
   }
-  .inspector-pane {
-    display: none;
+  .bank-layout,
+  .bank-layout.inspector-hidden {
+    grid-template-columns: 1fr;
+  }
+  .import-layout .inspector-pane,
+  .bank-layout .inspector-pane {
+    min-width: 240px;
   }
 }
 

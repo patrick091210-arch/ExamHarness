@@ -167,6 +167,7 @@ fn mock_ingest_import_review_save() {
             choices: first.choices.clone(),
             answer_key: first.answer_key.clone(),
             scoring_notes_md: first.scoring_notes_md.clone(),
+            explanation_md: first.explanation_md.clone(),
             unit: first.unit.clone(),
             skill: first.skill.clone(),
             difficulty: first.difficulty,
@@ -180,9 +181,9 @@ fn mock_ingest_import_review_save() {
     let reviewed = lib.load_question(first.id).unwrap();
     assert!(reviewed.stem_md.contains("(reviewed)"));
 
-    approve_question(&lib, first.id).unwrap();
-    approve_question(&lib, items[1].question.id).unwrap();
-    let missing = approve_question(&lib, frq.question.id);
+    approve_question(&lib, &secrets, first.id).unwrap();
+    approve_question(&lib, &secrets, items[1].question.id).unwrap();
+    let missing = approve_question(&lib, &secrets, frq.question.id);
     assert!(missing.is_err(), "missing image should block approve");
 
     let approved = lib.approved_questions().unwrap();
@@ -197,6 +198,186 @@ fn mock_ingest_import_review_save() {
         .flatten()
         .any(|e| e.file_name() == "velocity.png");
     assert!(copied, "referenced images should be copied into assets/questions");
+}
+
+#[test]
+fn mock_embed_filter_hybrid_search_and_edit() {
+    use crate::embed::{embed_approved, embedding_text};
+    use crate::models::BankSearchQuery;
+    use crate::search::search_bank;
+
+    let (dir, lib, secrets) = open_temp_lib();
+    lib.put_setting("adapter_mode", "mock").unwrap();
+    lib.put_setting("search_mode", "hybrid").unwrap();
+    let source = dir.path().join("calc-bc-sample.pdf");
+    fs::write(&source, b"%PDF-mock").unwrap();
+    let ctx = IngestContext {
+        lib: &lib,
+        secrets: &secrets,
+    };
+    let import_id = run_import(&ctx, &source, |_| {}).unwrap();
+    let items = lib.review_items_for_import(import_id).unwrap();
+    approve_question(&lib, &secrets, items[0].question.id).unwrap();
+    approve_question(&lib, &secrets, items[1].question.id).unwrap();
+
+    assert_eq!(lib.embedding_count().unwrap(), 2, "approve should embed");
+    let first = lib.load_question(items[0].question.id).unwrap();
+    assert!(
+        !first.images.is_empty(),
+        "stimulus figures should load with the bank item"
+    );
+    let text = embedding_text(&lib, &first).unwrap();
+    assert!(text.contains("AP Calculus BC"));
+    assert!(text.contains("CHA-4.C") || text.contains("FUN-3.A"));
+    assert!(text.to_lowercase().contains("acceleration"));
+
+    let batch = embed_approved(&lib, &secrets).unwrap();
+    assert_eq!(batch, 2);
+    assert_eq!(lib.embedding_count().unwrap(), 2, "incremental embed should skip unchanged rows");
+
+    let filtered = search_bank(
+        &lib,
+        &secrets,
+        &BankSearchQuery {
+            query: String::new(),
+            subject_id: Some(first.subject_id),
+            unit: Some("3".into()),
+            kind: Some("mcq".into()),
+            has_image: Some(true),
+            difficulty: Some(3),
+            mode: Some("hybrid".into()),
+            sort: None,
+            sort_dir: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].question.id, first.id);
+
+    let no_image = search_bank(
+        &lib,
+        &secrets,
+        &BankSearchQuery {
+            query: String::new(),
+            subject_id: None,
+            unit: None,
+            kind: None,
+            has_image: Some(false),
+            difficulty: None,
+            mode: None,
+            sort: None,
+            sort_dir: None,
+        },
+    )
+    .unwrap();
+    assert!(
+        no_image.iter().all(|hit| hit.question.id != first.id),
+        "stimulus figure should count as has-image"
+    );
+
+    let hybrid = search_bank(
+        &lib,
+        &secrets,
+        &BankSearchQuery {
+            query: "acceleration of the particle".into(),
+            subject_id: None,
+            unit: None,
+            kind: None,
+            has_image: None,
+            difficulty: None,
+            mode: Some("hybrid".into()),
+            sort: None,
+            sort_dir: None,
+        },
+    )
+    .unwrap();
+    assert!(!hybrid.is_empty(), "hybrid search should return mock hits");
+    assert_eq!(
+        hybrid[0].question.id, first.id,
+        "acceleration query should rank the acceleration item first, got {:?}",
+        hybrid
+            .iter()
+            .map(|h| (h.question.id, h.question.stem_md.clone(), h.score))
+            .collect::<Vec<_>>()
+    );
+
+    let edited = format!("{} edited-bank", first.stem_md);
+    save_edit(
+        &lib,
+        &QuestionEdit {
+            id: first.id,
+            subject_id: first.subject_id,
+            kind: first.kind.clone(),
+            stem_md: edited.clone(),
+            choices: first.choices.clone(),
+            answer_key: first.answer_key.clone(),
+            scoring_notes_md: first.scoring_notes_md.clone(),
+            explanation_md: Some("Speed falls while velocity stays negative.".into()),
+            unit: first.unit.clone(),
+            skill: first.skill.clone(),
+            difficulty: first.difficulty,
+            tags: first.tags.clone(),
+            source_year: first.source_year,
+            alt_text: Some("Velocity graph".into()),
+        },
+        None,
+    )
+    .unwrap();
+    crate::embed::embed_question(&lib, &secrets, first.id).unwrap();
+    let reloaded = lib.load_question(first.id).unwrap();
+    assert!(reloaded.stem_md.contains("edited-bank"));
+    assert_eq!(
+        reloaded.explanation_md.as_deref(),
+        Some("Speed falls while velocity stays negative.")
+    );
+    let after_edit = embedding_text(&lib, &reloaded).unwrap();
+    assert!(after_edit.contains("edited-bank"));
+    assert!(lib.secrets_in_sqlite().unwrap().is_empty());
+}
+
+#[test]
+fn openai_compatible_embeddings_parse_and_mock_http() {
+    use crate::adapters::embed::{embeddings_url, parse_embeddings_response, LiveEmbedder};
+    use crate::adapters::EmbeddingProvider;
+
+    assert_eq!(
+        embeddings_url("https://api.openai.com"),
+        "https://api.openai.com/v1/embeddings"
+    );
+    assert_eq!(
+        embeddings_url("http://127.0.0.1:11434/v1"),
+        "http://127.0.0.1:11434/v1/embeddings"
+    );
+
+    let parsed = parse_embeddings_response(
+        &serde_json::json!({
+            "data": [
+                {"index": 0, "embedding": [0.0, 3.0, 4.0]}
+            ]
+        }),
+        1,
+        3,
+    )
+    .unwrap();
+    assert!((parsed[0][1] - 0.6).abs() < 1e-5);
+
+    let mut server = mockito::Server::new();
+    let mock = server
+        .mock("POST", "/v1/embeddings")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"data":[{"index":0,"embedding":[1.0,0.0,0.0,0.0]}]}"#)
+        .create();
+    let embedder = LiveEmbedder {
+        endpoint: server.url(),
+        model: "nomic-embed-text".into(),
+        api_key: String::new(),
+        dimensions: 4,
+        requires_key: false,
+    };
+    let vectors = embedder.embed(&["particle velocity".into()]).unwrap();
+    assert_eq!(vectors[0].len(), 4);
+    mock.assert();
 }
 
 #[test]

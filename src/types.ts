@@ -79,6 +79,7 @@ export type QuestionEdit = {
   choices: Choice[];
   answer_key: string | null;
   scoring_notes_md: string | null;
+  explanation_md: string | null;
   unit: string | null;
   skill: string | null;
   difficulty: number | null;
@@ -96,6 +97,36 @@ export type AppSettings = {
   default_subject_id: number | null;
   mineru_key_saved: boolean;
   llm_key_saved: boolean;
+  search_mode: string;
+  embedding_model: string;
+  embedding_endpoint: string;
+  embedding_key_saved: boolean;
+};
+
+export type BankSearchQuery = {
+  query: string;
+  subject_id: number | null;
+  unit: string | null;
+  kind: string | null;
+  has_image: boolean | null;
+  difficulty: number | null;
+  mode: string | null;
+  sort: string | null;
+  sort_dir: string | null;
+};
+
+export type SearchHit = {
+  question: QuestionRecord;
+  score: number;
+  keyword_score: number | null;
+  vector_score: number | null;
+};
+
+export type EmbeddingModelInfo = {
+  id: number;
+  name: string;
+  dimensions: number;
+  provider: string;
 };
 
 export type ImportProgress = {

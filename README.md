@@ -1,6 +1,6 @@
 # APForge
 
-Local AP question bank and exam composer. Milestone 1 covers MinerU ingest, structured question split, image management, human review, and the SQLite library.
+Local AP question bank and exam composer. Milestone 2 adds configurable embeddings, sqlite-vec plus FTS5 hybrid search, and the Question Bank.
 
 ## Run
 
@@ -9,7 +9,7 @@ npm install
 npm run tauri dev
 ```
 
-Mock mode is the default, so Import & Review works without API keys. Live MinerU and LLM keys go in Settings › Accounts and stay in the OS credential store, never in SQLite.
+Mock mode is the default, so Import & Review and Question Bank search work without API keys. Live MinerU, LLM, and embedding keys go in Settings › Accounts and stay in the OS credential store, never in SQLite. Search settings choose hybrid, keyword, or semantic mode and an embedding model such as `text-embedding-3-small`, `bge-m3`, or `nomic-embed-text`.
 
 ## Test
 
@@ -17,7 +17,7 @@ Mock mode is the default, so Import & Review works without API keys. Live MinerU
 npm test
 ```
 
-The Rust end-to-end test runs the mock path: import, review, save.
+The Rust end-to-end tests run the mock ingest path and the mock bank path: embed, filter, hybrid search, edit.
 
 ## macOS delivery
 

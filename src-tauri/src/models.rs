@@ -97,6 +97,7 @@ pub struct QuestionEdit {
     pub choices: Vec<Choice>,
     pub answer_key: Option<String>,
     pub scoring_notes_md: Option<String>,
+    pub explanation_md: Option<String>,
     pub unit: Option<String>,
     pub skill: Option<String>,
     pub difficulty: Option<i64>,
@@ -115,6 +116,39 @@ pub struct AppSettings {
     pub default_subject_id: Option<i64>,
     pub mineru_key_saved: bool,
     pub llm_key_saved: bool,
+    pub search_mode: String,
+    pub embedding_model: String,
+    pub embedding_endpoint: String,
+    pub embedding_key_saved: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BankSearchQuery {
+    pub query: String,
+    pub subject_id: Option<i64>,
+    pub unit: Option<String>,
+    pub kind: Option<String>,
+    pub has_image: Option<bool>,
+    pub difficulty: Option<i64>,
+    pub mode: Option<String>,
+    pub sort: Option<String>,
+    pub sort_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub question: QuestionRecord,
+    pub score: f32,
+    pub keyword_score: Option<f32>,
+    pub vector_score: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingModelInfo {
+    pub id: i64,
+    pub name: String,
+    pub dimensions: i64,
+    pub provider: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

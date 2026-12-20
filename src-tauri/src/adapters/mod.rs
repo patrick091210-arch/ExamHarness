@@ -1,3 +1,4 @@
+pub mod embed;
 pub mod llm;
 pub mod mineru;
 pub mod mock;
@@ -12,4 +13,10 @@ pub trait MinerUParser: Send + Sync {
 
 pub trait QuestionSplitter: Send + Sync {
     fn split(&self, document: &ParsedDocument) -> AppResult<SplitDocument>;
+}
+
+pub trait EmbeddingProvider: Send + Sync {
+    fn embed(&self, texts: &[String]) -> AppResult<Vec<Vec<f32>>>;
+    fn dimensions(&self) -> usize;
+    fn model_name(&self) -> &str;
 }
