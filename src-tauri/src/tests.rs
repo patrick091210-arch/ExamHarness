@@ -128,7 +128,7 @@ fn mock_ingest_import_review_save() {
     };
     let import_id = run_import(&ctx, &source, |_| {}).unwrap();
     let items = lib.review_items_for_import(import_id).unwrap();
-    assert_eq!(items.len(), 3, "mock splitter should emit three items");
+    assert_eq!(items.len(), 6, "mock splitter should emit the review set plus compose items");
     assert!(items[0].stimulus.is_some());
     assert_eq!(
         items[0].question.stimulus_group_id,
@@ -403,4 +403,128 @@ fn image_refs_rewrite_to_stable_ids() {
     assert_eq!(q.images.len(), 1);
     assert_eq!(q.images[0].width, Some(640));
     assert!(q.images[0].aspect_ratio.unwrap() > 1.0);
+}
+
+#[test]
+fn mock_compose_qa_compile_and_export() {
+    use crate::compile::{compile_exam, detect_engine};
+    use crate::compose::{compose_exam, parse_natural_language};
+    use crate::export::export_exam;
+    use crate::models::ComposeRequest;
+    use crate::qa::run_qa;
+
+    let (dir, lib, secrets) = open_temp_lib();
+    lib.put_setting("adapter_mode", "mock").unwrap();
+    let source = dir.path().join("calc-bc-sample.pdf");
+    fs::write(&source, b"%PDF-mock").unwrap();
+    let ctx = IngestContext {
+        lib: &lib,
+        secrets: &secrets,
+    };
+    let import_id = run_import(&ctx, &source, |_| {}).unwrap();
+    let items = lib.review_items_for_import(import_id).unwrap();
+    for item in &items {
+        let _ = approve_question(&lib, &secrets, item.question.id);
+    }
+    crate::embed::embed_approved(&lib, &secrets).unwrap();
+    assert!(lib.approved_questions().unwrap().len() >= 4);
+
+    let blueprint = parse_natural_language(
+        &lib,
+        "AP Calculus BC unit 3, 2 MCQ, 1 FRQ, difficulty 3, 45 minutes, include figures, exclude recent items",
+    )
+    .unwrap();
+    assert_eq!(blueprint.subject_code, "CALC_BC");
+    assert_eq!(blueprint.mcq_count, 2);
+    assert_eq!(blueprint.frq_count, 1);
+    assert!(blueprint.must_include_figures);
+    assert!(blueprint.exclude_recent);
+    assert!(blueprint.units.iter().any(|u| u == "3"));
+
+    let exam = compose_exam(
+        &lib,
+        &secrets,
+        &ComposeRequest {
+            request_text: Some(
+                "AP Calculus BC unit 3, 2 MCQ, 1 FRQ, difficulty 3, 45 minutes, include figures, exclude recent items"
+                    .into(),
+            ),
+            blueprint: None,
+        },
+    )
+    .unwrap();
+    assert!(!exam.items.is_empty());
+    assert!(
+        exam.items.iter().any(|item| item.question.images.iter().any(|img| !img.missing)),
+        "composed exam should keep a figure"
+    );
+    assert!(
+        exam.items
+            .iter()
+            .all(|item| item.question.source_year.unwrap_or(0) < 2024),
+        "recent items should be excluded"
+    );
+    let stim_ids: Vec<_> = exam
+        .items
+        .iter()
+        .filter_map(|item| item.question.stimulus_group_id)
+        .collect();
+    if let Some(group) = stim_ids.first() {
+        let siblings = lib.stimulus_siblings(*group).unwrap();
+        for sibling in siblings {
+            assert!(
+                exam.items.iter().any(|item| item.question_id == sibling),
+                "stimulus group {group} should stay intact"
+            );
+        }
+    }
+    assert!(exam.items.iter().any(|item| {
+        item.question.stem_md.contains('$') || item.question.stem_md.contains("v(t)")
+    }));
+
+    let qa = run_qa(&lib, &exam).unwrap();
+    assert!(qa.ok, "QA issues: {:?}", qa.issues);
+    let rendered = crate::latex::render_exam(&lib, &exam).unwrap();
+    let student_tex = fs::read_to_string(&rendered.student_tex).unwrap();
+    assert!(
+        student_tex.contains("Use the graph for Questions 1 and 2.\\par"),
+        "stimulus should end as its own paragraph"
+    );
+    assert!(
+        student_tex.contains("\\par\n\\noindent\\textbf{1.}"),
+        "question 1 should start as its own numbered item"
+    );
+    assert!(
+        !student_tex.contains("Questions 1 and 2.\n\\vspace")
+            && !student_tex.contains("Questions 1 and 2. 1."),
+        "question 1 must not be jammed into the stimulus sentence"
+    );
+
+    let engine = detect_engine().expect("Tectonic or pdflatex must be available");
+    let compiled = compile_exam(&lib, &secrets, exam.id).unwrap();
+    assert_eq!(compiled.engine, engine);
+    assert_eq!(
+        compiled.student.tectonic_status, "succeeded",
+        "student compile failed: {:?}",
+        compiled.student.log_text
+    );
+    assert_eq!(
+        compiled.teacher.tectonic_status, "succeeded",
+        "teacher compile failed: {:?}",
+        compiled.teacher.log_text
+    );
+    let student_pdf = lib.root.join(compiled.student.pdf_rel_path.unwrap());
+    let teacher_pdf = lib.root.join(compiled.teacher.pdf_rel_path.unwrap());
+    assert!(student_pdf.exists());
+    assert!(teacher_pdf.exists());
+    assert!(fs::read(&student_pdf).unwrap().starts_with(b"%PDF"));
+    assert!(fs::read(&teacher_pdf).unwrap().starts_with(b"%PDF"));
+
+    let exported = export_exam(&lib, &secrets, exam.id).unwrap();
+    assert!(std::path::Path::new(&exported.student_pdf).exists());
+    assert!(std::path::Path::new(&exported.teacher_pdf).exists());
+    assert!(std::path::Path::new(&exported.latex_zip).exists());
+    let history = lib.exam_history().unwrap();
+    assert!(history.iter().any(|row| row.exam_id == exam.id));
+    assert!(lib.secrets_in_sqlite().unwrap().is_empty());
 }

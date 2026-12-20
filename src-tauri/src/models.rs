@@ -200,3 +200,142 @@ pub struct SplitDocument {
     pub stimuli: Vec<SplitStimulus>,
     pub questions: Vec<SplitQuestion>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExamBlueprint {
+    pub title: String,
+    pub subject_code: String,
+    pub units: Vec<String>,
+    pub mcq_count: i64,
+    pub frq_count: i64,
+    pub difficulty: Option<i64>,
+    pub time_limit_minutes: Option<i64>,
+    pub must_include_figures: bool,
+    pub exclude_recent: bool,
+    pub recent_year_cutoff: i64,
+    pub request_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoverageReport {
+    pub units: Vec<String>,
+    pub mcq_count: i64,
+    pub frq_count: i64,
+    pub figure_count: i64,
+    pub difficulty_min: Option<i64>,
+    pub difficulty_max: Option<i64>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExamItemRecord {
+    pub id: i64,
+    pub question_id: i64,
+    pub sort_order: i64,
+    pub points: Option<f64>,
+    pub reason: Option<String>,
+    pub slot: Option<String>,
+    pub question: QuestionRecord,
+    pub stimulus: Option<StimulusGroup>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExamRecord {
+    pub id: i64,
+    pub uuid: String,
+    pub title: String,
+    pub subject_id: Option<i64>,
+    pub subject_code: Option<String>,
+    pub status: String,
+    pub template: String,
+    pub time_limit_minutes: Option<i64>,
+    pub instructions_md: Option<String>,
+    pub request_text: Option<String>,
+    pub blueprint: Option<ExamBlueprint>,
+    pub coverage: Option<CoverageReport>,
+    pub failing_question_id: Option<i64>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub items: Vec<ExamItemRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QaIssue {
+    pub code: String,
+    pub message: String,
+    pub question_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QaReport {
+    pub ok: bool,
+    pub issues: Vec<QaIssue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompileRecord {
+    pub id: i64,
+    pub exam_id: i64,
+    pub tectonic_status: String,
+    pub pdf_rel_path: Option<String>,
+    pub log_text: Option<String>,
+    pub variant: Option<String>,
+    pub engine: Option<String>,
+    pub failing_question_id: Option<i64>,
+    pub compiled_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompileOutcome {
+    pub exam: ExamRecord,
+    pub qa: QaReport,
+    pub student: CompileRecord,
+    pub teacher: CompileRecord,
+    pub engine: String,
+    pub repair_attempts: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportOutcome {
+    pub exam: ExamRecord,
+    pub student_pdf: String,
+    pub teacher_pdf: String,
+    pub latex_zip: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryRow {
+    pub exam_id: i64,
+    pub title: String,
+    pub status: String,
+    pub compiled_at: Option<String>,
+    pub compile_status: Option<String>,
+    pub engine: Option<String>,
+    pub student_pdf: Option<String>,
+    pub teacher_pdf: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComposeRequest {
+    pub request_text: Option<String>,
+    pub blueprint: Option<ExamBlueprint>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExamItemEdit {
+    pub exam_id: i64,
+    pub question_id: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReorderRequest {
+    pub exam_id: i64,
+    pub question_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplaceRequest {
+    pub exam_id: i64,
+    pub question_id: i64,
+    pub harder: bool,
+}

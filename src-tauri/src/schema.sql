@@ -134,6 +134,10 @@ CREATE TABLE IF NOT EXISTS exams (
   template            TEXT NOT NULL CHECK (template IN ('ap_mcq', 'ap_frq', 'mixed')),
   time_limit_minutes  INTEGER,
   instructions_md     TEXT,
+  request_text        TEXT,
+  blueprint_json      TEXT,
+  coverage_json       TEXT,
+  failing_question_id INTEGER,
   created_at          TEXT NOT NULL,
   updated_at          TEXT NOT NULL
 );
@@ -153,16 +157,21 @@ CREATE TABLE IF NOT EXISTS exam_items (
   question_id  INTEGER NOT NULL REFERENCES questions(id),
   sort_order   INTEGER NOT NULL,
   points       REAL,
+  reason       TEXT,
+  slot         TEXT,
   UNIQUE (exam_id, question_id)
 );
 
 CREATE TABLE IF NOT EXISTS exam_compiles (
-  id               INTEGER PRIMARY KEY,
-  exam_id          INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-  tectonic_status  TEXT NOT NULL CHECK (tectonic_status IN ('running', 'succeeded', 'failed')),
-  pdf_rel_path     TEXT,
-  log_text         TEXT,
-  compiled_at      TEXT NOT NULL
+  id                   INTEGER PRIMARY KEY,
+  exam_id              INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+  tectonic_status      TEXT NOT NULL CHECK (tectonic_status IN ('running', 'succeeded', 'failed')),
+  pdf_rel_path         TEXT,
+  log_text             TEXT,
+  variant              TEXT,
+  engine               TEXT,
+  failing_question_id  INTEGER,
+  compiled_at          TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS settings (

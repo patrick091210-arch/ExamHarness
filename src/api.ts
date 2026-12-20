@@ -12,6 +12,13 @@ import type {
   ReviewItem,
   SearchHit,
   Subject,
+  ComposeRequest,
+  CompileOutcome,
+  ExamBlueprint,
+  ExamRecord,
+  ExportOutcome,
+  HistoryRow,
+  QaReport,
 } from "./types";
 
 export function inTauri(): boolean {
@@ -117,4 +124,73 @@ export async function onMenu(handler: (id: string) => void): Promise<() => void>
   if (!inTauri()) return () => undefined;
   const unlisten = await listen<string>("menu", (event) => handler(event.payload));
   return unlisten;
+}
+
+export async function parseExamRequest(
+  requestText: string,
+  blueprint: ExamBlueprint | null,
+): Promise<ExamBlueprint> {
+  return invoke("parse_exam_request", { requestText, blueprint });
+}
+
+export async function composeExam(request: ComposeRequest): Promise<ExamRecord> {
+  return invoke("compose_exam", { request });
+}
+
+export async function newExam(title: string): Promise<ExamRecord> {
+  return invoke("new_exam", { title });
+}
+
+export async function getExam(examId: number): Promise<ExamRecord> {
+  return invoke("get_exam", { examId });
+}
+
+export async function listExams(): Promise<ExamRecord[]> {
+  return invoke("list_exams");
+}
+
+export async function reorderExamItems(examId: number, questionIds: number[]): Promise<ExamRecord> {
+  return invoke("reorder_exam_items", { request: { exam_id: examId, question_ids: questionIds } });
+}
+
+export async function replaceExamItem(
+  examId: number,
+  questionId: number,
+  harder: boolean,
+): Promise<ExamRecord> {
+  return invoke("replace_exam_item", {
+    request: { exam_id: examId, question_id: questionId, harder },
+  });
+}
+
+export async function addExamItem(examId: number, questionId: number): Promise<ExamRecord> {
+  return invoke("add_exam_item", { request: { exam_id: examId, question_id: questionId } });
+}
+
+export async function removeExamItem(examId: number, questionId: number): Promise<ExamRecord> {
+  return invoke("remove_exam_item", { request: { exam_id: examId, question_id: questionId } });
+}
+
+export async function qaExam(examId: number): Promise<QaReport> {
+  return invoke("qa_exam", { examId });
+}
+
+export async function compileExam(examId: number): Promise<CompileOutcome> {
+  return invoke("compile_exam", { examId });
+}
+
+export async function exportExam(examId: number): Promise<ExportOutcome> {
+  return invoke("export_exam", { examId });
+}
+
+export async function examPdfDataUrl(examId: number, variant: string): Promise<string | null> {
+  return invoke("exam_pdf_data_url", { examId, variant });
+}
+
+export async function examHistory(): Promise<HistoryRow[]> {
+  return invoke("exam_history");
+}
+
+export async function loadMockBank(): Promise<number> {
+  return invoke("load_mock_bank");
 }
