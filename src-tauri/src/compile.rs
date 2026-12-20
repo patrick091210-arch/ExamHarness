@@ -33,7 +33,7 @@ pub fn compile_exam(
         )));
     }
 
-    let engine = detect_engine()?;
+    let engine = detect_engine_for(lib)?;
     let timeout = lib
         .get_setting("tectonic_timeout_sec")?
         .and_then(|v| v.parse().ok())
@@ -132,26 +132,119 @@ fn compile_variant(
 }
 
 pub fn detect_engine() -> AppResult<String> {
-    if which("tectonic") {
-        return Ok("tectonic".into());
-    }
-    if which("pdflatex") {
-        return Ok("pdflatex".into());
-    }
-    if which("xelatex") {
-        return Ok("xelatex".into());
-    }
-    Err(AppError::msg(
-        "No TeX engine is available. Install Tectonic, or install a TeX distribution with pdflatex.",
-    ))
+    detect_engine_with("auto")
 }
 
-fn which(name: &str) -> bool {
-    Command::new("which")
-        .arg(name)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+pub fn detect_engine_for(lib: &Library) -> AppResult<String> {
+    let pref = lib
+        .get_setting("compile_engine")?
+        .unwrap_or_else(|| "auto".into());
+    detect_engine_with(&pref)
+}
+
+pub fn detect_engine_with(preference: &str) -> AppResult<String> {
+    match preference {
+        "xelatex" => {
+            if system_engine("xelatex").is_some() {
+                Ok("xelatex".into())
+            } else {
+                Err(AppError::msg(
+                    "XeLaTeX is not installed. Choose Tectonic, or install a TeX distribution that provides xelatex.",
+                ))
+            }
+        }
+        "tectonic" => {
+            if tectonic_binary().is_some() {
+                Ok("tectonic".into())
+            } else {
+                Err(AppError::msg(
+                    "Tectonic is not available. Reinstall APForge, or switch Compile settings to system XeLaTeX.",
+                ))
+            }
+        }
+        "pdflatex" => {
+            if system_engine("pdflatex").is_some() {
+                Ok("pdflatex".into())
+            } else {
+                Err(AppError::msg(
+                    "pdflatex is not installed. Choose Tectonic, or install a TeX distribution.",
+                ))
+            }
+        }
+        _ => {
+            if tectonic_binary().is_some() {
+                return Ok("tectonic".into());
+            }
+            if system_engine("pdflatex").is_some() {
+                return Ok("pdflatex".into());
+            }
+            if system_engine("xelatex").is_some() {
+                return Ok("xelatex".into());
+            }
+            Err(AppError::msg(
+                "No TeX engine is available. APForge bundles Tectonic; if it is missing, install XeLaTeX and choose it in Settings › Compile.",
+            ))
+        }
+    }
+}
+
+pub fn engine_availability() -> EngineAvailability {
+    EngineAvailability {
+        tectonic: tectonic_binary().is_some(),
+        xelatex: system_engine("xelatex").is_some(),
+        pdflatex: system_engine("pdflatex").is_some(),
+        tectonic_path: tectonic_binary().map(|p| p.display().to_string()),
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EngineAvailability {
+    pub tectonic: bool,
+    pub xelatex: bool,
+    pub pdflatex: bool,
+    pub tectonic_path: Option<String>,
+}
+
+pub fn tectonic_binary() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("APFORGE_TECTONIC") {
+        let path = PathBuf::from(explicit);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for name in ["tectonic", "tectonic-aarch64-apple-darwin"] {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for name in [
+        "binaries/tectonic-aarch64-apple-darwin",
+        "binaries/tectonic",
+    ] {
+        let candidate = manifest.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    system_engine("tectonic")
+}
+
+fn system_engine(name: &str) -> Option<PathBuf> {
+    if let Ok(output) = Command::new("which").arg(name).output() {
+        if output.status.success() {
+            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !path.is_empty() {
+                return Some(PathBuf::from(path));
+            }
+        }
+    }
+    None
 }
 
 fn run_engine(engine: &str, work_dir: &Path, tex_path: &Path, timeout_sec: u64) -> Result<String, String> {
@@ -160,7 +253,10 @@ fn run_engine(engine: &str, work_dir: &Path, tex_path: &Path, timeout_sec: u64) 
         .and_then(|n| n.to_str())
         .unwrap_or("exam.tex");
     let mut command = if engine == "tectonic" {
-        let mut cmd = Command::new("tectonic");
+        let binary = tectonic_binary().ok_or_else(|| {
+            "Tectonic is not available. Reinstall APForge, or switch Compile settings to system XeLaTeX.".to_string()
+        })?;
+        let mut cmd = Command::new(binary);
         cmd.arg("--outdir").arg(work_dir).arg(file_name);
         cmd
     } else {

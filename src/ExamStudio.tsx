@@ -28,6 +28,8 @@ export function ExamStudio({
   onExamChange,
   pendingQuestionId,
   onPendingConsumed,
+  compileNonce,
+  exportNonce,
 }: {
   inspector: boolean;
   subjects: Subject[];
@@ -35,6 +37,8 @@ export function ExamStudio({
   onExamChange: (exam: ExamRecord | null) => void;
   pendingQuestionId: number | null;
   onPendingConsumed: () => void;
+  compileNonce: number;
+  exportNonce: number;
 }) {
   const [request, setRequest] = useState(DEFAULT_REQUEST);
   const [subjectCode, setSubjectCode] = useState("CALC_BC");
@@ -98,6 +102,16 @@ export function ExamStudio({
     window.addEventListener("apforge-compile", onCompile);
     return () => window.removeEventListener("apforge-compile", onCompile);
   });
+
+  useEffect(() => {
+    if (compileNonce > 0) void compilePreview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compileNonce]);
+
+  useEffect(() => {
+    if (exportNonce > 0) void exportFiles();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exportNonce]);
 
   useEffect(() => {
     if (!exam) {

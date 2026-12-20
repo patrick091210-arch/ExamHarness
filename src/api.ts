@@ -19,6 +19,8 @@ import type {
   ExportOutcome,
   HistoryRow,
   QaReport,
+  OnboardingState,
+  EngineAvailability,
 } from "./types";
 
 export function inTauri(): boolean {
@@ -193,4 +195,23 @@ export async function examHistory(): Promise<HistoryRow[]> {
 
 export async function loadMockBank(): Promise<number> {
   return invoke("load_mock_bank");
+}
+
+export async function getOnboarding(): Promise<OnboardingState> {
+  return invoke("get_onboarding");
+}
+
+export async function completeOnboarding(
+  useMock: boolean,
+  template: string,
+): Promise<OnboardingState> {
+  return invoke("complete_onboarding", { useMock, template });
+}
+
+export async function checkApiConnectivity(): Promise<OnboardingState> {
+  return invoke("check_api_connectivity");
+}
+
+export async function engineAvailability(): Promise<EngineAvailability> {
+  return invoke("engine_availability");
 }

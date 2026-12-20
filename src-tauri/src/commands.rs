@@ -8,8 +8,13 @@ use crate::ingest::{approve_question, extract_dir_for, run_import, save_edit, In
 use crate::keychain::{embedding_account, llm_account, mineru_account, OsKeychain, SecretStore};
 use crate::qa::run_qa;
 use crate::search::{attach_hit_images, search_bank as run_search, similar_questions as run_similar};
+use crate::compile::engine_availability as read_engines;
 use crate::menu::open_settings;
 use crate::models::*;
+use crate::onboarding::{
+    check_connectivity, complete_onboarding as finish_onboarding, init_default_library,
+    onboarding_state,
+};
 use crate::settings::{load_settings, save_public_settings};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -26,6 +31,7 @@ impl AppState {
             .map(PathBuf::from)
             .unwrap_or_else(|_| default_library_root());
         let lib = Library::open(root).map_err(|e| e.to_string())?;
+        init_default_library(&lib).map_err(|e| e.to_string())?;
         Ok(Self {
             lib: Mutex::new(lib),
             secrets: OsKeychain,
@@ -392,4 +398,30 @@ pub fn load_mock_bank(state: State<AppState>) -> Result<usize, String> {
     }
     embed_approved(&lib, &state.secrets).map_err(|e| e.to_string())?;
     Ok(approved)
+}
+
+#[tauri::command]
+pub fn get_onboarding(state: State<AppState>) -> Result<OnboardingState, String> {
+    with_lib(&state, |lib| onboarding_state(lib, &state.secrets))
+}
+
+#[tauri::command]
+pub fn complete_onboarding(
+    state: State<AppState>,
+    use_mock: bool,
+    template: String,
+) -> Result<OnboardingState, String> {
+    with_lib(&state, |lib| {
+        finish_onboarding(lib, &state.secrets, use_mock, &template)
+    })
+}
+
+#[tauri::command]
+pub fn check_api_connectivity(state: State<AppState>) -> Result<OnboardingState, String> {
+    with_lib(&state, |lib| check_connectivity(lib, &state.secrets))
+}
+
+#[tauri::command]
+pub fn engine_availability() -> crate::compile::EngineAvailability {
+    read_engines()
 }

@@ -34,6 +34,7 @@ export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: 
       return;
     }
     let cancelled = false;
+    let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
     const canvas = canvasRef.current;
     (async () => {
       try {
@@ -43,23 +44,35 @@ export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: 
         setPageCount(doc.numPages);
         const current = Math.min(page, doc.numPages);
         const pdfPage = await doc.getPage(current);
-        const base = pdfPage.getViewport({ scale: 1 });
+        if (cancelled) return;
+        const base = pdfPage.getViewport({ scale: 1, rotation: pdfPage.rotate });
         const scale = Math.max(0.6, (width - 8) / base.width);
-        const viewport = pdfPage.getViewport({ scale });
-        const context = canvas.getContext("2d");
+        const viewport = pdfPage.getViewport({ scale, rotation: pdfPage.rotate });
+        const context = canvas.getContext("2d", { alpha: false });
         if (!context) return;
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
-        await pdfPage.render({ canvasContext: context, viewport, canvas }).promise;
-        setError(null);
+        const outputScale = window.devicePixelRatio || 1;
+        canvas.width = Math.floor(viewport.width * outputScale);
+        canvas.height = Math.floor(viewport.height * outputScale);
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        const transform =
+          outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined;
+        renderTask = pdfPage.render({
+          canvas: null,
+          canvasContext: context,
+          viewport,
+          transform,
+        });
+        await renderTask.promise;
+        if (!cancelled) setError(null);
       } catch (err) {
         if (!cancelled) setError(String(err));
       }
     })();
     return () => {
       cancelled = true;
+      renderTask?.cancel();
     };
   }, [dataUrl, page, width]);
 

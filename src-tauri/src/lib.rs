@@ -13,6 +13,7 @@ mod keychain;
 mod latex;
 mod menu;
 mod models;
+mod onboarding;
 mod qa;
 mod search;
 mod settings;
@@ -68,7 +69,11 @@ pub fn run() {
             commands::exam_pdf_data_url,
             commands::exam_history,
             commands::load_mock_bank,
-            commands::new_exam
+            commands::new_exam,
+            commands::get_onboarding,
+            commands::complete_onboarding,
+            commands::check_api_connectivity,
+            commands::engine_availability
         ])
         .run(tauri::generate_context!())
         .expect("error while running APForge");

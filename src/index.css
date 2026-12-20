@@ -55,6 +55,7 @@
       --bg-window: #000000;
       --label-2: #ffffff;
       --label-3: #ffffff;
+      --separator: #ffffff;
     }
   }
 }
@@ -121,6 +122,13 @@ textarea:focus-visible,
   padding: 6px 10px;
   border-radius: 6px;
   cursor: pointer;
+}
+
+.sidebar button:hover,
+.queue-row:hover,
+.bank-table tbody tr:hover,
+.settings-toolbar button:hover {
+  background: var(--bg-selected);
 }
 
 .sidebar button[aria-current="page"] {
@@ -604,6 +612,59 @@ fieldset.field input[type="radio"] {
   display: block;
   background: #fff;
   box-shadow: 0 0 0 1px var(--separator);
+}
+
+@media (prefers-color-scheme: dark) {
+  .pdf-sheet canvas {
+    filter: brightness(0.92);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.wizard-backdrop {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, var(--bg-window) 55%, transparent);
+  display: grid;
+  place-items: center;
+  z-index: 20;
+}
+
+.wizard {
+  width: min(480px, calc(100% - 32px));
+  background: var(--bg-content);
+  color: var(--label);
+  border: 1px solid var(--separator);
+  border-radius: 10px;
+  padding: 20px;
+}
+
+.wizard h1 {
+  font-size: 17px;
+  line-height: 22px;
+  margin: 0 0 12px;
+}
+
+.wizard-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.help-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.help-list li {
+  margin: 4px 0;
 }
 
 .failing-item {

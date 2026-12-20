@@ -106,7 +106,7 @@ pub fn install_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let zoom = PredefinedMenuItem::maximize(app, Some("Zoom"))?;
     let window_menu = Submenu::with_items(app, "Window", true, &[&minimize, &zoom])?;
 
-    let help_item = MenuItem::with_id(app, "help", "APForge Help", true, None::<&str>)?;
+    let help_item = MenuItem::with_id(app, "help", "APForge Help", true, Some("CmdOrCtrl+Shift+/"))?;
     let help_menu = Submenu::with_items(app, "Help", true, &[&help_item])?;
 
     let menu = Menu::with_items(

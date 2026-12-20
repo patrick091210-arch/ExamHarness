@@ -3,6 +3,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   approveQuestion,
   bankUnits,
+  engineAvailability,
+  getOnboarding,
   getReviewQueue,
   getSettings,
   getSubjects,
@@ -19,13 +21,16 @@ import {
 } from "./api";
 import { ExamHistory } from "./ExamHistory";
 import { ExamStudio } from "./ExamStudio";
+import { FirstLaunch } from "./FirstLaunch";
 import { KatexPreview } from "./KatexPreview";
 import { QuestionBank } from "./QuestionBank";
 import type {
   AppSettings,
+  EngineAvailability,
   ExamRecord,
   ImportProgress,
   ImportQueue,
+  OnboardingState,
   QuestionEdit,
   ReviewItem,
   Subject,
@@ -62,6 +67,10 @@ function PrimaryWindow() {
   const [busy, setBusy] = useState(false);
   const [exam, setExam] = useState<ExamRecord | null>(null);
   const [pendingQuestionId, setPendingQuestionId] = useState<number | null>(null);
+  const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [compileNonce, setCompileNonce] = useState(0);
+  const [exportNonce, setExportNonce] = useState(0);
 
   const selected = useMemo(() => {
     for (const group of queue) {
@@ -92,6 +101,9 @@ function PrimaryWindow() {
       return;
     }
     refresh().catch((err) => setError(String(err)));
+    getOnboarding()
+      .then(setOnboarding)
+      .catch((err) => setError(String(err)));
     let stopProgress: (() => void) | undefined;
     let stopMenu: (() => void) | undefined;
     onImportProgress(setProgress).then((fn) => {
@@ -101,19 +113,26 @@ function PrimaryWindow() {
       if (id === "import") void startImport();
       if (id === "toggle_sidebar") setSidebar((v) => !v);
       if (id === "toggle_inspector") setInspector((v) => !v);
-      if (id === "search") searchRef.current?.focus();
+      if (id === "search" || id === "find") searchRef.current?.focus();
       if (id === "view_import") setWorkspace("import");
       if (id === "view_bank") setWorkspace("bank");
       if (id === "view_studio") setWorkspace("studio");
       if (id === "view_history") setWorkspace("history");
       if (id === "approve" && selectedId) void approveSelected();
       if (id === "reveal_bank") setWorkspace("bank");
+      if (id === "help") setHelpOpen(true);
       if (id === "new_exam") {
         setWorkspace("studio");
         setExam(null);
       }
-      if (id === "compile") setWorkspace("studio");
-      if (id === "export_pdf") setWorkspace("studio");
+      if (id === "compile") {
+        setWorkspace("studio");
+        setCompileNonce((n) => n + 1);
+      }
+      if (id === "export_pdf") {
+        setWorkspace("studio");
+        setExportNonce((n) => n + 1);
+      }
       if (id === "add_to_exam") setWorkspace("studio");
     }).then((fn) => {
       stopMenu = fn;
@@ -286,11 +305,14 @@ function PrimaryWindow() {
             onExamChange={setExam}
             pendingQuestionId={pendingQuestionId}
             onPendingConsumed={() => setPendingQuestionId(null)}
+            compileNonce={compileNonce}
+            exportNonce={exportNonce}
           />
         )}
         {workspace === "history" && (
           <ExamHistory
             inspector={inspector}
+            search={search}
             onOpenStudio={(next) => {
               setExam(next);
               setWorkspace("studio");
@@ -303,6 +325,30 @@ function PrimaryWindow() {
         )}
         </div>
       </div>
+      {onboarding && !onboarding.complete && (
+        <FirstLaunch state={onboarding} onDone={setOnboarding} />
+      )}
+      {helpOpen && (
+        <div className="wizard-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-title">
+          <div className="wizard">
+            <h1 id="help-title">APForge Help</h1>
+            <p>Import a source, approve items into the bank, compose an exam, then compile a preview.</p>
+            <ul className="help-list">
+              <li>⌘I Import…</li>
+              <li>⌘K Search</li>
+              <li>⌘F Find in this view</li>
+              <li>⌘N New Exam</li>
+              <li>⌘R Compile Preview</li>
+              <li>⌘, Settings…</li>
+            </ul>
+            <div className="wizard-actions">
+              <button className="btn-prominent" type="button" onClick={() => setHelpOpen(false)}>
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -600,6 +646,7 @@ function SettingsWindow() {
   );
   const [secretValue, setSecretValue] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [engines, setEngines] = useState<EngineAvailability | null>(null);
 
   useEffect(() => {
     document.title = pane === "General" ? "APForge Settings" : pane;
@@ -608,11 +655,12 @@ function SettingsWindow() {
 
   useEffect(() => {
     if (!inTauri()) return;
-    Promise.all([getSettings(), getSubjects(), libraryPath()])
-      .then(([s, sub, p]) => {
+    Promise.all([getSettings(), getSubjects(), libraryPath(), engineAvailability()])
+      .then(([s, sub, p, eng]) => {
         setSettings(s);
         setSubjects(sub);
         setPath(p);
+        setEngines(eng);
       })
       .catch((err) => setError(String(err)));
   }, []);
@@ -676,9 +724,39 @@ function SettingsWindow() {
         )}
         {settings && pane === "Compile" && (
           <>
-            <p>Compile timeout stays 120 seconds.</p>
+            <label className="field">
+              Compile engine
+              <select
+                value={settings.compile_engine}
+                onChange={(e) => void persist({ ...settings, compile_engine: e.target.value })}
+              >
+                <option value="auto">Automatic (bundled Tectonic)</option>
+                <option value="tectonic">Tectonic</option>
+                <option value="xelatex" disabled={!engines?.xelatex}>
+                  System XeLaTeX{engines?.xelatex ? "" : " (not installed)"}
+                </option>
+                <option value="pdflatex" disabled={!engines?.pdflatex}>
+                  System pdflatex{engines?.pdflatex ? "" : " (not installed)"}
+                </option>
+              </select>
+            </label>
+            <label className="field">
+              Compile timeout (seconds)
+              <input
+                type="number"
+                min={5}
+                max={600}
+                value={settings.tectonic_timeout_sec}
+                onChange={(e) =>
+                  setSettings({ ...settings, tectonic_timeout_sec: Number(e.target.value) })
+                }
+                onBlur={() => void persist(settings)}
+              />
+            </label>
             <p className="muted">
-              APForge invokes Tectonic when it is installed. If Tectonic is missing, it uses pdflatex.
+              {engines?.tectonic
+                ? "Bundled Tectonic is available. Choose system XeLaTeX when a TeX distribution is installed."
+                : "Bundled Tectonic was not found. Choose system XeLaTeX if it is installed."}
             </p>
           </>
         )}

@@ -101,6 +101,30 @@ export type AppSettings = {
   embedding_model: string;
   embedding_endpoint: string;
   embedding_key_saved: boolean;
+  compile_engine: string;
+  tectonic_timeout_sec: number;
+  default_template: string;
+  onboarding_complete: boolean;
+};
+
+export type OnboardingState = {
+  complete: boolean;
+  adapter_mode: string;
+  mineru_key_saved: boolean;
+  llm_key_saved: boolean;
+  embedding_key_saved: boolean;
+  connectivity: string;
+  connectivity_detail: string;
+  default_template: string;
+  tectonic_available: boolean;
+  xelatex_available: boolean;
+};
+
+export type EngineAvailability = {
+  tectonic: boolean;
+  xelatex: boolean;
+  pdflatex: boolean;
+  tectonic_path: string | null;
 };
 
 export type BankSearchQuery = {

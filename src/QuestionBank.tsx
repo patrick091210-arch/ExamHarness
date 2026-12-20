@@ -121,7 +121,7 @@ export function QuestionBank({
     return (
       <div className="empty">
         <p>No approved questions yet. Review an import to fill the bank.</p>
-        <button className="btn" onClick={onGoImport}>
+        <button className="btn-prominent" onClick={onGoImport}>
           Go to Import & Review
         </button>
       </div>
