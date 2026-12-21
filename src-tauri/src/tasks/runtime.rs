@@ -130,6 +130,14 @@ impl TaskRegistry {
         token
     }
 
+    pub fn cancel_token(&self, task_id: &str) -> Option<CancelToken> {
+        self.inner
+            .lock()
+            .unwrap()
+            .get(task_id)
+            .map(|entry| entry.cancel.clone())
+    }
+
     pub fn cancel(&self, task_id: &str) -> bool {
         let map = self.inner.lock().unwrap();
         if let Some(entry) = map.get(task_id) {

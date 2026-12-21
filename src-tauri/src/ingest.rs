@@ -108,7 +108,7 @@ where
     result
 }
 
-fn persist_split(
+pub(crate) fn persist_split(
     lib: &Library,
     import_id: i64,
     extract_dir: &Path,
@@ -261,6 +261,13 @@ pub fn approve_question(
     }
     crate::embed::embed_question(lib, secrets, question_id)?;
     Ok(())
+}
+
+pub(crate) fn build_parser_for(
+    lib: &Library,
+    secrets: &dyn crate::keychain::SecretStore,
+) -> AppResult<Box<dyn MinerUParser>> {
+    build_parser(&IngestContext { lib, secrets })
 }
 
 fn build_parser(ctx: &IngestContext<'_>) -> AppResult<Box<dyn MinerUParser>> {

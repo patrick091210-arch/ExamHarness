@@ -166,7 +166,7 @@ fn migration_rebuilds_a_legacy_contentless_fts_index() {
                  CREATE VIRTUAL TABLE questions_fts USING fts5(
                    stem_md, choices_text, explanation_md, tags, unit, skill,
                    content = '', tokenize = 'porter unicode61');
-                 DELETE FROM schema_migrations WHERE version = 4;",
+                 DELETE FROM schema_migrations WHERE version >= 4;",
             )
             .unwrap();
         let import_id = lib.create_import("legacy", "pdf").unwrap();
@@ -193,7 +193,7 @@ fn migration_rebuilds_a_legacy_contentless_fts_index() {
         .conn
         .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
 }
 
 #[test]

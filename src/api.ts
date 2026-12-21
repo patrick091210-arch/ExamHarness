@@ -44,6 +44,31 @@ export async function importFile(path: string): Promise<number> {
   return invoke("import_file", { path });
 }
 
+export async function startImport(path: string): Promise<{ taskId: string; taskType: string }> {
+  return invoke("start_import", { path });
+}
+
+/** Resolves when the task reaches a terminal status. Polls the snapshot; the
+ *  progress panel in the next change listens to events instead. */
+export async function waitForTask(taskId: string): Promise<void> {
+  for (;;) {
+    const snaps = await invoke<{ latest: { taskId: string; status: string; liveMessage: string; recoverableError?: { friendlyMessage: string } } }[]>(
+      "list_tasks",
+    );
+    const snap = snaps.find((s) => s.latest.taskId === taskId);
+    if (snap && ["completed", "failed", "cancelled"].includes(snap.latest.status)) {
+      if (snap.latest.status === "failed") {
+        throw new Error(snap.latest.recoverableError?.friendlyMessage || snap.latest.liveMessage);
+      }
+      if (snap.latest.status === "cancelled") {
+        throw new Error(snap.latest.liveMessage);
+      }
+      return;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 200));
+  }
+}
+
 export async function getReviewQueue(): Promise<ImportQueue[]> {
   return invoke("get_review_queue");
 }
