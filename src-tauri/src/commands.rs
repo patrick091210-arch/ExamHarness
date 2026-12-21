@@ -546,6 +546,14 @@ pub fn engine_availability() -> crate::compile::EngineAvailability {
 }
 
 #[tauri::command]
+pub async fn check_services(app: AppHandle) -> Result<Vec<crate::services::ServiceLight>, String> {
+    spawn_cmd(app, |state| {
+        with_lib(state, |lib| crate::services::check_services(lib, &state.secrets))
+    })
+    .await
+}
+
+#[tauri::command]
 pub fn list_tasks(app: AppHandle) -> Vec<crate::tasks::TaskSnapshot> {
     app.state::<AppState>().tasks.list()
 }
