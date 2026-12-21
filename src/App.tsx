@@ -20,6 +20,10 @@ import {
   saveSettings,
   setSecret,
 } from "./api";
+import { TaskCapsule } from "./tasks/TaskCapsule";
+import { TaskGallery } from "./tasks/TaskGallery";
+import { TaskProgressPanel } from "./tasks/TaskProgressPanel";
+import { useTasks } from "./tasks/useTasks";
 import { ExamHistory } from "./ExamHistory";
 import { ExamStudio } from "./ExamStudio";
 import { FirstLaunch } from "./FirstLaunch";
@@ -50,6 +54,9 @@ export default function App() {
   if (params.get("window") === "settings") {
     return <SettingsWindow />;
   }
+  if (params.get("window") === "task-gallery" && import.meta.env.DEV) {
+    return <TaskGallery />;
+  }
   return <PrimaryWindow />;
 }
 
@@ -72,6 +79,12 @@ function PrimaryWindow() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [compileNonce, setCompileNonce] = useState(0);
   const [exportNonce, setExportNonce] = useState(0);
+  const { tasks, cancel } = useTasks();
+  const [panelOpen, setPanelOpen] = useState(false);
+  const taskViews = Object.values(tasks);
+  const focusTask =
+    taskViews.find((view) => !["completed", "failed", "cancelled"].includes(view.latest.status)) ??
+    taskViews.find((view) => view.latest.status === "failed" || view.latest.status === "completed");
 
   const selected = useMemo(() => {
     for (const group of queue) {
@@ -157,6 +170,7 @@ function PrimaryWindow() {
     setBusy(true);
     try {
       const handle = await startImport(path);
+      setPanelOpen(true);
       await waitForTask(handle.taskId);
       await refresh();
       setWorkspace("import");
@@ -237,6 +251,7 @@ function PrimaryWindow() {
               <span style={{ width: `${(progress.current / progress.total) * 100}%` }} />
             </div>
           )}
+          <TaskCapsule views={taskViews} onOpen={() => setPanelOpen(true)} />
           <input
             ref={searchRef}
             type="search"
@@ -282,6 +297,17 @@ function PrimaryWindow() {
           <p className="status-error error-banner" role="alert">
             {error}
           </p>
+        )}
+        {panelOpen && focusTask && (
+          <div className="task-overlay">
+            <TaskProgressPanel
+              view={focusTask}
+              onCancel={() => void cancel(focusTask.latest.taskId)}
+              onBackground={() => setPanelOpen(false)}
+              onAction={() => setPanelOpen(false)}
+              onClose={() => setPanelOpen(false)}
+            />
+          </div>
         )}
         <div className="workspace">
         {workspace === "import" && (
