@@ -434,10 +434,14 @@ function ImportReview({
               {selected.stimulus && (
                 <>
                   <h2 style={{ fontSize: 15, marginTop: 0 }}>{selected.stimulus.title || "Stimulus"}</h2>
-                  <KatexPreview markdown={selected.stimulus.body_md} images={selected.stimulus.images} />
+                  <div style={{ marginBottom: 12 }}>
+                    <KatexPreview markdown={selected.stimulus.body_md} images={selected.stimulus.images} />
+                  </div>
                 </>
               )}
-              <KatexPreview markdown={selected.question.stem_md} images={selected.question.images} />
+              <div>
+                <KatexPreview markdown={selected.question.stem_md} images={selected.question.images} />
+              </div>
               {selected.question.choices.map((choice) => (
                 <div key={choice.key} className="choice-line">
                   <strong>{choice.key}.</strong>{" "}
