@@ -34,8 +34,40 @@ pub struct TauriSink {
 
 impl EventSink for TauriSink {
     fn emit(&self, event: &TaskProgressEvent) {
-        use tauri::Emitter;
+        use tauri::{Emitter, Manager};
         let _ = self.app.emit(EVENT_NAME, event);
+        if let Some(window) = self.app.get_webview_window("main") {
+            let progress = if event.status.is_terminal() {
+                None
+            } else {
+                Some(event.progress_pct.round().clamp(0.0, 100.0) as u64)
+            };
+            let _ = window.set_progress_bar(tauri::window::ProgressBarState {
+                status: Some(tauri::window::ProgressBarStatus::Normal),
+                progress,
+            });
+            let background = !window.is_focused().unwrap_or(true);
+            if background && matches!(event.status, TaskStatus::Completed | TaskStatus::Failed) {
+                notify_background(&event.live_message);
+            }
+        }
+    }
+}
+
+fn notify_background(body: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let safe: String = body.chars().filter(|c| *c != '"' && *c != '\\').collect();
+        let _ = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg(format!(
+                "display notification \"{safe}\" with title \"APForge\""
+            ))
+            .spawn();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = body;
     }
 }
 

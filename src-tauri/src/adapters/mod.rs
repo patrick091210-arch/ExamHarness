@@ -1,3 +1,4 @@
+pub mod chunk;
 pub mod composer;
 pub mod embed;
 pub mod llm;
@@ -8,12 +9,48 @@ use crate::error::AppResult;
 use crate::models::{ParsedDocument, SplitDocument};
 use std::path::Path;
 
+/// Live status from a document-recognition poll. Page counts come from the
+/// service (`extract_progress`); they are never estimated.
+#[derive(Debug, Clone, Default)]
+pub struct ParseTick {
+    pub state: String,
+    pub extracted_pages: Option<u32>,
+    pub total_pages: Option<u32>,
+}
+
 pub trait MinerUParser: Send + Sync {
     fn parse_file(&self, source: &Path, work_dir: &Path) -> AppResult<ParsedDocument>;
+
+    /// Same as `parse_file`, reporting each poll. `cancel` is checked between polls.
+    fn parse_file_with(
+        &self,
+        source: &Path,
+        work_dir: &Path,
+        _on_tick: &mut dyn FnMut(ParseTick),
+        cancel: &dyn Fn() -> bool,
+    ) -> AppResult<ParsedDocument> {
+        if cancel() {
+            return Err(crate::error::AppError::Cancelled);
+        }
+        self.parse_file(source, work_dir)
+    }
 }
 
 pub trait QuestionSplitter: Send + Sync {
     fn split(&self, document: &ParsedDocument) -> AppResult<SplitDocument>;
+
+    /// `on_chunk(done, total, questions_so_far)` after each chunk.
+    fn split_with(
+        &self,
+        document: &ParsedDocument,
+        _on_chunk: &mut dyn FnMut(u32, u32, u32),
+        cancel: &dyn Fn() -> bool,
+    ) -> AppResult<SplitDocument> {
+        if cancel() {
+            return Err(crate::error::AppError::Cancelled);
+        }
+        self.split(document)
+    }
 }
 
 pub trait EmbeddingProvider: Send + Sync {

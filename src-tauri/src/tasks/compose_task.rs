@@ -1,10 +1,8 @@
 use super::errors::action;
 use super::event::{TaskStat, TaskSummary, TaskType};
 use super::runtime::{open_task_library, TaskContext, TaskRegistry};
-use crate::compile::compile_exam;
 use crate::compose::compose_exam;
 use crate::error::{AppError, AppResult};
-use crate::export::export_exam;
 use crate::keychain::SecretStore;
 use crate::models::ComposeRequest;
 use std::path::PathBuf;
@@ -42,14 +40,27 @@ pub fn run_compose_task(
         ctx.checkpoint()?;
         ctx.begin_stage(4, "typeset", "生成高清 PDF 试卷", 50.0, 45.0, "正在排版学生卷");
         ctx.heartbeat("正在排版，请稍候");
-        let outcome = compile_exam(&lib, secrets.as_ref(), exam.id)?;
-        if outcome.repair_attempts > 0 {
-            ctx.retrying(
-                outcome.repair_attempts as u8,
-                3,
-                &format!("已自动修复 {} 处排版问题", outcome.repair_attempts),
-            );
-        }
+        let cancel_flag = ctx.cancel.clone();
+        let ctx_ptr = &mut ctx as *mut TaskContext;
+        let repairs: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
+        let outcome = {
+            let cancel = || cancel_flag.is_cancelled();
+            let mut on_tick = |tick: crate::compile::CompileTick| {
+                let ctx = unsafe { &mut *ctx_ptr };
+                if tick.repair {
+                    repairs.borrow_mut().push(tick.message.clone());
+                    ctx.retrying(tick.attempt, 3, &tick.message);
+                } else {
+                    ctx.heartbeat(&tick.message);
+                }
+            };
+            let mut control = crate::compile::CompileControl {
+                cancel: &cancel,
+                on_tick: &mut on_tick,
+            };
+            crate::compile::compile_exam_with(&lib, secrets.as_ref(), exam.id, &mut control)?
+        };
+        let repairs = repairs.into_inner();
         if outcome.student.tectonic_status != "succeeded" {
             return Err(AppError::msg(
                 "Tectonic could not compile this exam. The log names the first error.",
@@ -58,11 +69,21 @@ pub fn run_compose_task(
         ctx.begin_stage(5, "done", "完成", 95.0, 5.0, "试卷已生成");
         Ok(TaskSummary {
             headline: format!("试卷已生成 · {} 道题", outcome.exam.items.len()),
-            stats: vec![TaskStat {
-                label: "自动修复".into(),
-                value: outcome.repair_attempts.to_string(),
-                tone: None,
-            }],
+            stats: {
+                let mut stats = vec![TaskStat {
+                    label: "自动修复".into(),
+                    value: outcome.repair_attempts.to_string(),
+                    tone: None,
+                }];
+                for note in &repairs {
+                    stats.push(TaskStat {
+                        label: "修复".into(),
+                        value: note.clone(),
+                        tone: Some("review".into()),
+                    });
+                }
+                stats
+            },
             next_actions: vec![
                 action("export_student", "导出学生卷"),
                 action("export_teacher", "导出解析卷"),
@@ -89,7 +110,31 @@ pub fn run_export_task(
         ctx.checkpoint()?;
         ctx.begin_stage(0, "ensure", "确认试卷已排版", 0.0, 40.0, "正在确认试卷已排版");
         ctx.heartbeat("如有改动会先重新排版");
-        let outcome = export_exam(&lib, secrets.as_ref(), exam_id)?;
+        ctx.checkpoint()?;
+        let cancel_flag = ctx.cancel.clone();
+        if cancel_flag.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let ctx_ptr = &mut ctx as *mut TaskContext;
+        let outcome = {
+            let cancel = || cancel_flag.is_cancelled();
+            let mut on_tick = |tick: crate::compile::CompileTick| {
+                let ctx = unsafe { &mut *ctx_ptr };
+                if tick.repair {
+                    ctx.retrying(tick.attempt, 3, &tick.message);
+                } else {
+                    ctx.heartbeat(&tick.message);
+                }
+            };
+            let mut control = crate::compile::CompileControl {
+                cancel: &cancel,
+                on_tick: &mut on_tick,
+            };
+            crate::export::export_exam_with(&lib, secrets.as_ref(), exam_id, &mut control)?
+        };
+        if cancel_flag.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
         ctx.checkpoint()?;
         ctx.begin_stage(1, "write", "写入 PDF", 40.0, 50.0, "正在写入 PDF");
         let mut saved = outcome.student_pdf.clone();

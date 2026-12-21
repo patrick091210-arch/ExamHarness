@@ -25,6 +25,15 @@ impl MinerUParser for CloudMinerU {
     fn parse_file(&self, source: &Path, work_dir: &Path) -> AppResult<ParsedDocument> {
         parse_cloud_v4(&self.endpoint, &self.token, source, work_dir)
     }
+    fn parse_file_with(
+        &self,
+        source: &Path,
+        work_dir: &Path,
+        on_tick: &mut dyn FnMut(super::ParseTick),
+        cancel: &dyn Fn() -> bool,
+    ) -> AppResult<ParsedDocument> {
+        parse_cloud_v4_with(&self.endpoint, &self.token, source, work_dir, on_tick, cancel)
+    }
 }
 
 impl MinerUParser for CustomMinerU {
@@ -36,6 +45,28 @@ impl MinerUParser for CustomMinerU {
         }
         parse_custom_local(endpoint, self.token.as_deref(), source, work_dir)
     }
+    fn parse_file_with(
+        &self,
+        source: &Path,
+        work_dir: &Path,
+        on_tick: &mut dyn FnMut(super::ParseTick),
+        cancel: &dyn Fn() -> bool,
+    ) -> AppResult<ParsedDocument> {
+        let endpoint = self.endpoint.trim_end_matches('/');
+        if endpoint.contains("mineru.net") || endpoint.contains("/api/v4") {
+            let token = self.token.clone().unwrap_or_default();
+            return parse_cloud_v4_with(endpoint, &token, source, work_dir, on_tick, cancel);
+        }
+        if cancel() {
+            return Err(AppError::Cancelled);
+        }
+        on_tick(super::ParseTick {
+            state: "running".into(),
+            extracted_pages: None,
+            total_pages: None,
+        });
+        self.parse_file(source, work_dir)
+    }
 }
 
 pub fn parse_cloud_v4(
@@ -43,6 +74,17 @@ pub fn parse_cloud_v4(
     token: &str,
     source: &Path,
     work_dir: &Path,
+) -> AppResult<ParsedDocument> {
+    parse_cloud_v4_with(endpoint, token, source, work_dir, &mut |_| {}, &|| false)
+}
+
+pub fn parse_cloud_v4_with(
+    endpoint: &str,
+    token: &str,
+    source: &Path,
+    work_dir: &Path,
+    on_tick: &mut dyn FnMut(super::ParseTick),
+    cancel: &dyn Fn() -> bool,
 ) -> AppResult<ParsedDocument> {
     if token.trim().is_empty() {
         return Err(AppError::msg(
@@ -85,7 +127,7 @@ pub fn parse_cloud_v4(
     let bytes = fs::read(source)?;
     ensure_success(client.put(upload_url).body(bytes).send()?)?;
 
-    let zip_url = poll_batch(&client, &base, token, batch_id, file_name)?;
+    let zip_url = poll_batch(&client, &base, token, batch_id, file_name, on_tick, cancel)?;
     let zip_bytes = ensure_success(client.get(&zip_url).send()?)?.bytes()?;
     extract_zip_bytes(&zip_bytes, work_dir)?;
     load_parsed(work_dir)
@@ -97,9 +139,15 @@ fn poll_batch(
     token: &str,
     batch_id: &str,
     file_name: &str,
+    on_tick: &mut dyn FnMut(super::ParseTick),
+    cancel: &dyn Fn() -> bool,
 ) -> AppResult<String> {
     let deadline = Instant::now() + Duration::from_secs(300);
+    let started = Instant::now();
     loop {
+        if cancel() {
+            return Err(AppError::Cancelled);
+        }
         let payload: Value = read_json(
             client
                 .get(format!("{base}/api/v4/extract-results/batch/{batch_id}"))
@@ -120,6 +168,18 @@ fn poll_batch(
                 .and_then(|s| s.as_str())
                 .unwrap_or("")
                 .to_lowercase();
+            let progress = entry.get("extract_progress");
+            on_tick(super::ParseTick {
+                state: state.clone(),
+                extracted_pages: progress
+                    .and_then(|p| p.get("extracted_pages"))
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as u32),
+                total_pages: progress
+                    .and_then(|p| p.get("total_pages"))
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as u32),
+            });
             if state == "done" {
                 return entry
                     .get("full_zip_url")
@@ -142,7 +202,15 @@ fn poll_batch(
                 "MinerU is still running after five minutes. Try again, or use a local endpoint.",
             ));
         }
-        thread::sleep(Duration::from_secs(2));
+        // Poll every 2 s for the first 30 s, then every 5 s. Sleep in short
+        // slices so a cancel is noticed within a quarter second.
+        let interval = if started.elapsed() < Duration::from_secs(30) { 2 } else { 5 };
+        for _ in 0..(interval * 4) {
+            if cancel() {
+                return Err(AppError::Cancelled);
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
     }
 }
 
