@@ -32,7 +32,7 @@ The review layout shows the import queue, a KaTeX preview, a LaTeX editor, and a
 
 **Approve** files the item in the Question Bank and embeds it for search. When every item from an import is approved, that import is marked done.
 
-In mock mode, the chosen file is only checked for existence. Parse and split always use the bundled Calculus BC fixture in `src-tauri/fixtures/mock/`, including a shared velocity graph, a low-resolution sketch, and one missing image.
+In mock mode, the chosen file is only checked for existence. Parse and split always use the bundled Calculus BC fixture, including a shared velocity graph, a low-resolution sketch, and one missing image. The source files live in `src-tauri/fixtures/mock/` and ship inside the app resources so mock import works after install.
 
 ### Question Bank
 

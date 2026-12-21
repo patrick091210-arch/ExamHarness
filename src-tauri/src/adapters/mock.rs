@@ -24,6 +24,11 @@ impl MinerUParser for MockMinerU {
                 "This file could not be opened. Choose a PDF, LaTeX file, or image set.",
             ));
         }
+        if !self.fixture_dir.join("full.md").is_file() {
+            return Err(AppError::msg(
+                "The mock Calculus BC fixture is missing from this install. Reinstall APForge.",
+            ));
+        }
         fs::create_dir_all(work_dir.join("images"))?;
         copy_dir(&self.fixture_dir, work_dir)?;
         let markdown = fs::read_to_string(work_dir.join("full.md"))?;
@@ -231,8 +236,46 @@ fn choice(key: &str, text: &str) -> SplitChoice {
     }
 }
 
+/// Resolve the mock Calculus BC fixture directory at runtime.
+///
+/// The packaged app reads fixtures from the bundle resources. Development and
+/// tests use paths relative to the working directory. This must never bake in
+/// the compile-time checkout via `CARGO_MANIFEST_DIR`.
 pub fn fixture_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/mock")
+    fixture_dir_candidates()
+        .into_iter()
+        .find(|candidate| fixture_ready(candidate))
+        .unwrap_or_else(|| PathBuf::from("fixtures/mock"))
+}
+
+fn fixture_ready(dir: &Path) -> bool {
+    dir.join("full.md").is_file() && dir.join("content_list.json").is_file()
+}
+
+fn fixture_dir_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(explicit) = std::env::var("APFORGE_FIXTURES") {
+        if !explicit.is_empty() {
+            candidates.push(PathBuf::from(explicit));
+        }
+    }
+
+    // Keep development and test hits relative so the path does not contain the
+    // build checkout. Packaged apps fall through to bundle resources.
+    candidates.push(PathBuf::from("fixtures/mock"));
+    candidates.push(PathBuf::from("src-tauri/fixtures/mock"));
+
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if let Some(contents) = dir.parent() {
+                candidates.push(contents.join("Resources").join("fixtures").join("mock"));
+                candidates.push(contents.join("Resources").join("mock"));
+            }
+            candidates.push(dir.join("fixtures").join("mock"));
+            candidates.push(dir.join("resources").join("fixtures").join("mock"));
+        }
+    }
+    candidates
 }
 
 fn copy_dir(from: &Path, to: &Path) -> AppResult<()> {

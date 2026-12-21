@@ -35,6 +35,7 @@
       "icons/icon.ico"
     ],
     "externalBin": ["binaries/tectonic"],
+    "resources": ["fixtures/mock"],
     "macOS": {
       "minimumSystemVersion": "12.0"
     }
