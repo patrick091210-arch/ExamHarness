@@ -3,11 +3,11 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   approveQuestion,
   bankUnits,
-  engineAvailability,
   getOnboarding,
   getReviewQueue,
-  getSettings,
   getSubjects,
+  getUiState,
+  saveUiState,
   startImport,
   waitForTask,
   previewDeleteImport,
@@ -16,14 +16,10 @@ import {
   previewDeleteQuestion,
   deleteQuestion,
   inTauri,
-  libraryPath,
   onImportProgress,
   onMenu,
   pickImportFile,
-  removeSecret,
   saveQuestion,
-  saveSettings,
-  setSecret,
 } from "./api";
 import { TaskCapsule } from "./tasks/TaskCapsule";
 import { TaskGallery } from "./tasks/TaskGallery";
@@ -34,9 +30,8 @@ import { ExamStudio } from "./ExamStudio";
 import { FirstLaunch } from "./FirstLaunch";
 import { KatexPreview } from "./KatexPreview";
 import { QuestionBank } from "./QuestionBank";
+import { SettingsWindow } from "./SettingsWindow";
 import type {
-  AppSettings,
-  EngineAvailability,
   ExamRecord,
   ImportProgress,
   ImportQueue,
@@ -46,13 +41,30 @@ import type {
   Subject,
   Workspace,
 } from "./types";
+import { copy, glossary, kindLabel, statusLabel, subjectLabel } from "./copy/zh-Hans";
 
-const WORKSPACES: { id: Workspace; label: string }[] = [
-  { id: "import", label: "Import & Review" },
-  { id: "bank", label: "Question Bank" },
-  { id: "studio", label: "Exam Studio" },
-  { id: "history", label: "Exam History" },
+const WORKSPACES: { id: Workspace; label: string; icon: string }[] = [
+  { id: "import", label: glossary.importReview, icon: "tray" },
+  { id: "bank", label: glossary.questionBank, icon: "books" },
+  { id: "studio", label: glossary.examStudio, icon: "doc" },
+  { id: "history", label: glossary.examHistory, icon: "clock" },
 ];
+
+function Glyph({ name }: { name: string }) {
+  const paths: Record<string, string> = {
+    tray: "M3 8.5 5 4h6l2 4.5V13H3V8.5Zm0 0h3l1 1.5h2L10 8.5h3",
+    books: "M3 3.5h3.2v9H3.2A.7.7 0 0 1 2.5 11.8V4.2A.7.7 0 0 1 3 3.5Zm4.2 0H10v9H7.2V3.5Zm3.8.4 2.2-.6 1.6 8.4-2.2.6-1.6-8.4Z",
+    doc: "M4 2.5h5.2L12.5 6v7.5H4V2.5Zm5 0V6h3.3",
+    clock: "M8 2.8a5.2 5.2 0 1 1 0 10.4A5.2 5.2 0 0 1 8 2.8Zm0 2.2v3.2l2.2 1.3",
+    sidebar: "M2.5 3.5h11v9h-11v-9Zm3.2 0v9",
+    inspector: "M2.5 3.5h11v9h-11v-9Zm7.3 0v9",
+  };
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3">
+      <path d={paths[name] ?? paths.doc} />
+    </svg>
+  );
+}
 
 export default function App() {
   const params = new URLSearchParams(window.location.search);
@@ -166,13 +178,25 @@ function PrimaryWindow() {
 
   useEffect(() => {
     if (!inTauri()) {
-      setError("Open APForge as the desktop app to import and save. Mock ingest is covered by the Rust end-to-end test.");
+      setError(copy.desktopOnly);
       return;
     }
     refresh().catch((err) => setError(String(err)));
     getOnboarding()
       .then(setOnboarding)
       .catch((err) => setError(String(err)));
+    getUiState()
+      .then(async (state) => {
+        if (state.workspace === "import" || state.workspace === "bank" || state.workspace === "studio" || state.workspace === "history") {
+          setWorkspace(state.workspace);
+        }
+        if (state.examId) {
+          const { getExam } = await import("./api");
+          const restored = await getExam(state.examId).catch(() => null);
+          if (restored) setExam(restored);
+        }
+      })
+      .catch(() => undefined);
     let stopProgress: (() => void) | undefined;
     let stopMenu: (() => void) | undefined;
     onImportProgress(setProgress).then((fn) => {
@@ -227,12 +251,16 @@ function PrimaryWindow() {
 
   const title =
     workspace === "import"
-      ? "Import & Review"
+      ? glossary.importReview
       : workspace === "bank"
-        ? "Question Bank"
+        ? glossary.questionBank
         : workspace === "studio"
-          ? exam?.title || "Exam Studio"
-          : "Exam History";
+          ? exam?.title || glossary.examStudio
+          : glossary.examHistory;
+
+  useEffect(() => {
+    void saveUiState(workspace, exam?.id ?? null);
+  }, [workspace, exam?.id]);
 
   useEffect(() => {
     document.title = title;
@@ -244,13 +272,14 @@ function PrimaryWindow() {
   return (
     <div className={`app-shell ${sidebar ? "" : "sidebar-hidden"}`}>
       {sidebar && (
-        <nav className="sidebar" aria-label="Workspaces">
+        <nav className="sidebar" aria-label={copy.workspaces}>
           {WORKSPACES.map((item) => (
             <button
               key={item.id}
               aria-current={workspace === item.id ? "page" : undefined}
               onClick={() => setWorkspace(item.id)}
             >
+              <Glyph name={item.icon} />
               {item.label}
             </button>
           ))}
@@ -259,16 +288,17 @@ function PrimaryWindow() {
       <div className="main-col">
         <header className="toolbar">
           <button
-            className="btn"
-            aria-label={sidebar ? "Hide Sidebar" : "Show Sidebar"}
+            className="btn icon-btn"
+            aria-label={sidebar ? copy.hideSidebar : copy.showSidebar}
+            title={sidebar ? copy.hideSidebar : copy.showSidebar}
             onClick={() => setSidebar((v) => !v)}
           >
-            Sidebar
+            <Glyph name="sidebar" />
           </button>
           <h1>{title}</h1>
           {workspace === "import" && (
             <button className="btn" onClick={() => void beginImport()} disabled={busy}>
-              Import…
+              {glossary.importExam}
             </button>
           )}
           {progress && (
@@ -282,21 +312,22 @@ function PrimaryWindow() {
             type="search"
             placeholder={
               workspace === "import"
-                ? "Search imports"
+                ? copy.searchImports
                 : workspace === "bank"
-                  ? "Search questions"
-                  : "Search"
+                  ? copy.searchQuestions
+                  : copy.search
             }
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            aria-label="Search"
+            aria-label={copy.search}
           />
           <button
-            className="btn"
-            aria-label={inspector ? "Hide Inspector" : "Show Inspector"}
+            className="btn icon-btn"
+            aria-label={inspector ? copy.hideInspector : copy.showInspector}
+            title={inspector ? copy.hideInspector : copy.showInspector}
             onClick={() => setInspector((v) => !v)}
           >
-            Inspector
+            <Glyph name="inspector" />
           </button>
           {workspace === "import" && (
             <button
@@ -304,7 +335,7 @@ function PrimaryWindow() {
               onClick={() => void approveSelected()}
               disabled={!selected || selected.question.status === "approved"}
             >
-              {selected?.question.status === "approved" ? "Approved" : "Approve"}
+              {selected?.question.status === "approved" ? glossary.approved : glossary.approve}
             </button>
           )}
           {workspace === "import" && selected && (
@@ -334,13 +365,16 @@ function PrimaryWindow() {
               disabled={!exam}
               onClick={() => window.dispatchEvent(new Event("apforge-compile"))}
             >
-              Compile Preview
+              {glossary.compilePreview}
             </button>
           )}
         </header>
         {error && (
           <p className="status-error error-banner" role="alert">
             {error}
+            <button className="btn" type="button" onClick={() => setError(null)}>
+              关闭
+            </button>
           </p>
         )}
         {panelOpen && focusTask && (
@@ -416,19 +450,19 @@ function PrimaryWindow() {
       {helpOpen && (
         <div className="wizard-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-title">
           <div className="wizard">
-            <h1 id="help-title">APForge Help</h1>
-            <p>Import a source, approve items into the bank, compose an exam, then compile a preview.</p>
+            <h1 id="help-title">{copy.helpTitle}</h1>
+            <p>{copy.helpBody}</p>
             <ul className="help-list">
-              <li>⌘I Import…</li>
-              <li>⌘K Search</li>
-              <li>⌘F Find in this view</li>
-              <li>⌘N New Exam</li>
-              <li>⌘R Compile Preview</li>
-              <li>⌘, Settings…</li>
+              <li>⌘I 导入试卷…</li>
+              <li>⌘K 搜索</li>
+              <li>⌘F 在当前页查找</li>
+              <li>⌘N 新建试卷</li>
+              <li>⌘R 生成预览</li>
+              <li>⌘, 设置…</li>
             </ul>
             <div className="wizard-actions">
               <button className="btn-prominent" type="button" onClick={() => setHelpOpen(false)}>
-                Done
+                {copy.done}
               </button>
             </div>
           </div>
@@ -471,9 +505,9 @@ function ImportReview({
   if (!queue.length) {
     return (
       <div className="empty">
-        <p>Import a PDF, LaTeX file, or image set to review questions.</p>
+        <p>{copy.importEmpty}</p>
         <button className="btn-prominent" onClick={onImport}>
-          Import…
+          {copy.chooseFile}
         </button>
       </div>
     );
@@ -481,7 +515,7 @@ function ImportReview({
 
   return (
     <div className={`import-layout ${inspector ? "" : "inspector-hidden"}`}>
-      <div className="pane" role="listbox" aria-label="Import queue">
+      <div className="pane" role="listbox" aria-label={copy.importQueue}>
         {filtered.map((group) => (
           <div key={group.import.id}>
             <div className="queue-row muted">
@@ -517,8 +551,8 @@ function ImportReview({
                 onClick={() => onSelect(item.question.id)}
                 style={{ paddingLeft: 24 }}
               >
-                {item.stimulus ? "Stimulus · " : ""}
-                {item.question.kind.toUpperCase()} {index + 1}{" "}
+                {item.stimulus ? `${glossary.stimulusGroup} · ` : ""}
+                {kindLabel(item.question.kind)} {index + 1}{" "}
                 <span className={statusClass(item.question.status)}>{statusLabel(item.question.status)}</span>
               </button>
             ))}
@@ -526,12 +560,12 @@ function ImportReview({
         ))}
       </div>
       <div className="review-split">
-        <section className="preview" aria-label="Extracted preview">
+        <section className="preview" aria-label={copy.preview}>
           {selected ? (
             <>
               {selected.stimulus && (
                 <>
-                  <h2 style={{ fontSize: 15, marginTop: 0 }}>{selected.stimulus.title || "Stimulus"}</h2>
+                  <h2 style={{ fontSize: 15, marginTop: 0 }}>{selected.stimulus.title || copy.stimulus}</h2>
                   <div style={{ marginBottom: 12 }}>
                     <KatexPreview markdown={selected.stimulus.body_md} images={selected.stimulus.images} />
                   </div>
@@ -548,28 +582,28 @@ function ImportReview({
               ))}
             </>
           ) : (
-            <p className="muted">Select a question to review.</p>
+            <p className="muted">{copy.selectQuestion}</p>
           )}
         </section>
-        <section className="editor" aria-label="LaTeX editor">
+        <section className="editor" aria-label={copy.editor}>
           {selected ? (
             <QuestionEditor item={selected} subjects={subjects} onSaved={onSaved} />
           ) : (
-            <p className="muted">Edit the LaTeX and metadata here.</p>
+            <p className="muted">{copy.editHint}</p>
           )}
         </section>
       </div>
       {inspector && selected && (
-        <aside className="pane inspector-pane" aria-label="Inspector">
+        <aside className="pane inspector-pane" aria-label={copy.inspector}>
           <div style={{ padding: 16 }}>
-            <h2 style={{ fontSize: 15, marginTop: 0 }}>Item</h2>
+            <h2 style={{ fontSize: 15, marginTop: 0 }}>{copy.item}</h2>
             <p className={statusClass(selected.question.status)}>{statusLabel(selected.question.status)}</p>
             <p className="muted">
-              {selected.question.kind.toUpperCase()} · Unit {selected.question.unit || "—"} ·{" "}
-              {selected.question.subject_code}
+              {kindLabel(selected.question.kind)} · 第 {selected.question.unit || "—"} 单元 ·{" "}
+              {subjectLabel(selected.question.subject_code, selected.question.subject_code)}
             </p>
             {selected.stimulus && (
-              <p className="caption">Stimulus: {selected.stimulus.title || selected.stimulus.source_label}</p>
+              <p className="caption">{copy.stimulus}：{selected.stimulus.title || selected.stimulus.source_label}</p>
             )}
             {selected.question.flags.map((flag) => (
               <p key={flag} className="flag status-review">
@@ -578,13 +612,13 @@ function ImportReview({
             ))}
             {selected.question.images.map((image) => (
               <p key={image.id} className="caption">
-                {image.missing ? "Missing image" : image.low_resolution ? "Low-resolution image" : "Image"} ·{" "}
+                {image.missing ? copy.missingImage : image.low_resolution ? copy.lowResImage : copy.image} ·{" "}
                 {image.alt_text || image.rel_path}
                 {image.width && image.height ? ` · ${image.width}×${image.height}` : ""}
               </p>
             ))}
             {!selected.question.images.length && !selected.question.flags.length && (
-              <p className="caption">No figures on this item.</p>
+              <p className="caption">{copy.noFigures}</p>
             )}
           </div>
         </aside>
@@ -615,7 +649,7 @@ function QuestionEditor({
     try {
       await saveQuestion(draft);
       await onSaved();
-      setMessage("Saved.");
+      setMessage(copy.saved);
     } catch (err) {
       setMessage(String(err));
     }
@@ -630,12 +664,12 @@ function QuestionEditor({
     >
       <div className="editor-actions">
         <button className="btn" type="submit">
-          Save Edits
+          {copy.saveEdits}
         </button>
         {message && <span className="caption">{message}</span>}
       </div>
       <label className="field">
-        Stem LaTeX
+        {copy.stem}
         <textarea
           value={draft.stem_md}
           onChange={(e) => setDraft({ ...draft, stem_md: e.target.value })}
@@ -644,7 +678,7 @@ function QuestionEditor({
       {draft.kind === "mcq" &&
         draft.choices.map((choice, index) => (
           <label className="field" key={choice.key}>
-            Choice {choice.key}
+            {copy.choice} {choice.key}
             <textarea
               value={choice.text_md}
               onChange={(e) => {
@@ -656,21 +690,21 @@ function QuestionEditor({
           </label>
         ))}
       <label className="field">
-        Answer
+        {copy.answer}
         <input
           value={draft.answer_key ?? ""}
           onChange={(e) => setDraft({ ...draft, answer_key: e.target.value })}
         />
       </label>
       <label className="field">
-        Scoring notes
+        {copy.scoringNotes}
         <textarea
           value={draft.scoring_notes_md ?? ""}
           onChange={(e) => setDraft({ ...draft, scoring_notes_md: e.target.value })}
         />
       </label>
       <label className="field">
-        Subject
+        {copy.subject}
         <select
           value={draft.subject_id}
           onChange={(e) => setDraft({ ...draft, subject_id: Number(e.target.value) })}
@@ -683,18 +717,18 @@ function QuestionEditor({
         </select>
       </label>
       <label className="field">
-        Kind
+        {copy.kind}
         <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
-          <option value="mcq">MCQ</option>
-          <option value="frq">FRQ</option>
+          <option value="mcq">{glossary.mcq}</option>
+          <option value="frq">{glossary.frq}</option>
         </select>
       </label>
       <label className="field">
-        Unit
+        {copy.unit}
         <input value={draft.unit ?? ""} onChange={(e) => setDraft({ ...draft, unit: e.target.value })} />
       </label>
       <label className="field">
-        CED tags
+        {copy.tags}
         <input
           value={draft.tags.join(", ")}
           onChange={(e) =>
@@ -709,7 +743,7 @@ function QuestionEditor({
         />
       </label>
       <label className="field">
-        Difficulty
+        {copy.difficulty}
         <input
           type="number"
           min={1}
@@ -721,7 +755,7 @@ function QuestionEditor({
         />
       </label>
       <label className="field">
-        Source year
+        {copy.sourceYear}
         <input
           type="number"
           value={draft.source_year ?? ""}
@@ -731,358 +765,13 @@ function QuestionEditor({
         />
       </label>
       <label className="field">
-        Figure alt text
+        {copy.altText}
         <input
           value={draft.alt_text ?? ""}
           onChange={(e) => setDraft({ ...draft, alt_text: e.target.value })}
         />
       </label>
     </form>
-  );
-}
-
-function ServiceLights() {
-  const [lights, setLights] = useState<
-    { service: string; light: string; friendly_message: string }[]
-  >([]);
-  async function refreshLights() {
-    if (!inTauri()) return;
-    const { invoke } = await import("@tauri-apps/api/core");
-    setLights(await invoke("check_services"));
-  }
-  useEffect(() => {
-    void refreshLights();
-  }, []);
-  if (!lights.length) return null;
-  return (
-    <div className="service-lights">
-      {lights.map((item) => (
-        <p key={item.service}>
-          <span aria-hidden="true">{item.light === "green" ? "●" : item.light === "yellow" ? "▲" : "✕"}</span>{" "}
-          {item.friendly_message}
-        </p>
-      ))}
-      <button className="btn" type="button" onClick={() => void refreshLights()}>
-        重新检测
-      </button>
-    </div>
-  );
-}
-
-function SettingsWindow() {
-  const panes = ["General", "Library", "Compile", "Search", "Accounts"] as const;
-  const [pane, setPane] = useState<(typeof panes)[number]>(
-    (localStorage.getItem("settings-pane") as (typeof panes)[number]) || "General",
-  );
-  const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [path, setPath] = useState("");
-  const [secretName, setSecretName] = useState<"mineru_api" | "llm_api" | "embedding_api" | null>(
-    null,
-  );
-  const [secretValue, setSecretValue] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [engines, setEngines] = useState<EngineAvailability | null>(null);
-
-  useEffect(() => {
-    document.title = pane === "General" ? "APForge Settings" : pane;
-    localStorage.setItem("settings-pane", pane);
-  }, [pane]);
-
-  useEffect(() => {
-    if (!inTauri()) return;
-    Promise.all([getSettings(), getSubjects(), libraryPath(), engineAvailability()])
-      .then(([s, sub, p, eng]) => {
-        setSettings(s);
-        setSubjects(sub);
-        setPath(p);
-        setEngines(eng);
-      })
-      .catch((err) => setError(String(err)));
-  }, []);
-
-  async function persist(next: AppSettings) {
-    setError(null);
-    try {
-      setSettings(await saveSettings(next));
-    } catch (err) {
-      setError(String(err));
-    }
-  }
-
-  return (
-    <div className="settings-shell">
-      <div className="settings-toolbar" role="tablist" aria-label="Settings panes">
-        {panes.map((name) => (
-          <button
-            key={name}
-            role="tab"
-            aria-current={pane === name ? "page" : undefined}
-            onClick={() => setPane(name)}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
-      <div className="settings-body">
-        {error && <p className="status-error">{error}</p>}
-        {!settings && <p className="muted">Settings are available in the desktop app.</p>}
-        {settings && pane === "General" && (
-          <>
-            <ServiceLights />
-            <label className="field">
-              Default subject
-              <select
-                value={settings.default_subject_id ?? ""}
-                onChange={(e) =>
-                  void persist({ ...settings, default_subject_id: Number(e.target.value) })
-                }
-              >
-                {subjects.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              Adapter mode
-              <select
-                value={settings.adapter_mode}
-                onChange={(e) => void persist({ ...settings, adapter_mode: e.target.value })}
-              >
-                <option value="mock">Mock</option>
-                <option value="live">Live</option>
-              </select>
-            </label>
-            {settings.adapter_mode === "live" &&
-              !(settings.mineru_key_saved && settings.llm_key_saved) && (
-                <p className="status-error" role="alert">
-                  Live mode needs MinerU and LLM keys in Accounts. Import stays blocked until those
-                  keys are saved.
-                </p>
-              )}
-          </>
-        )}
-        {settings && pane === "Library" && (
-          <p>
-            Library folder
-            <br />
-            <span className="muted">{path}</span>
-          </p>
-        )}
-        {settings && pane === "Compile" && (
-          <>
-            <label className="field">
-              Compile engine
-              <select
-                value={settings.compile_engine}
-                onChange={(e) => void persist({ ...settings, compile_engine: e.target.value })}
-              >
-                <option value="auto">Automatic (bundled Tectonic)</option>
-                <option value="tectonic">Tectonic</option>
-                <option value="xelatex" disabled={!engines?.xelatex}>
-                  System XeLaTeX{engines?.xelatex ? "" : " (not installed)"}
-                </option>
-                <option value="pdflatex" disabled={!engines?.pdflatex}>
-                  System pdflatex{engines?.pdflatex ? "" : " (not installed)"}
-                </option>
-              </select>
-            </label>
-            <label className="field">
-              Compile timeout (seconds)
-              <input
-                type="number"
-                min={5}
-                max={600}
-                value={settings.tectonic_timeout_sec}
-                onChange={(e) =>
-                  setSettings({ ...settings, tectonic_timeout_sec: Number(e.target.value) })
-                }
-                onBlur={() => void persist(settings)}
-              />
-            </label>
-            <p className="muted">
-              {engines?.tectonic
-                ? "Bundled Tectonic is available. Choose system XeLaTeX when a TeX distribution is installed."
-                : "Bundled Tectonic was not found. Choose system XeLaTeX if it is installed."}
-            </p>
-          </>
-        )}
-        {settings && pane === "Search" && (
-          <>
-            <fieldset className="field">
-              <legend>Mode</legend>
-              <label>
-                <input
-                  type="radio"
-                  name="search-mode"
-                  checked={settings.search_mode === "fts"}
-                  onChange={() => void persist({ ...settings, search_mode: "fts" })}
-                />{" "}
-                Keyword
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  name="search-mode"
-                  checked={settings.search_mode === "vector"}
-                  onChange={() => void persist({ ...settings, search_mode: "vector" })}
-                />{" "}
-                Semantic
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  name="search-mode"
-                  checked={settings.search_mode === "hybrid"}
-                  onChange={() => void persist({ ...settings, search_mode: "hybrid" })}
-                />{" "}
-                Hybrid
-              </label>
-            </fieldset>
-            <label className="field">
-              Embedding model
-              <select
-                value={settings.embedding_model}
-                onChange={(e) => {
-                  const embedding_model = e.target.value;
-                  const embedding_endpoint =
-                    embedding_model === "nomic-embed-text" || embedding_model === "bge-m3"
-                      ? "http://127.0.0.1:11434"
-                      : embedding_model === "text-embedding-3-small"
-                        ? "https://api.openai.com"
-                        : settings.embedding_endpoint;
-                  void persist({ ...settings, embedding_model, embedding_endpoint });
-                }}
-              >
-                <option value="mock-embed">Mock embed (no key)</option>
-                <option value="text-embedding-3-small">text-embedding-3-small</option>
-                <option value="bge-m3">bge-m3</option>
-                <option value="nomic-embed-text">nomic-embed-text</option>
-                <option value="MiniLM local">MiniLM local</option>
-              </select>
-            </label>
-            <label className="field">
-              Embedding endpoint
-              <input
-                value={settings.embedding_endpoint}
-                onChange={(e) => setSettings({ ...settings, embedding_endpoint: e.target.value })}
-                onBlur={() => void persist(settings)}
-              />
-            </label>
-            <p className="caption">
-              Cloud models use an OpenAI-compatible /v1/embeddings endpoint. Local Ollama uses
-              http://127.0.0.1:11434. Mock mode searches without a key.
-            </p>
-          </>
-        )}
-        {settings && pane === "Accounts" && (
-          <>
-            <label className="field">
-              MinerU endpoint
-              <input
-                value={settings.mineru_endpoint}
-                onChange={(e) => setSettings({ ...settings, mineru_endpoint: e.target.value })}
-                onBlur={() => void persist(settings)}
-              />
-            </label>
-            <label className="field">
-              MinerU mode
-              <select
-                value={settings.mineru_mode}
-                onChange={(e) => void persist({ ...settings, mineru_mode: e.target.value })}
-              >
-                <option value="cloud">Cloud API v4</option>
-                <option value="custom">Custom or local endpoint</option>
-              </select>
-            </label>
-            <p className="field">
-              MinerU API key
-              <span className="muted">
-                {settings.mineru_key_saved ? "Key saved in Keychain" : "No key saved"}
-              </span>
-            </p>
-            <p className="field">
-              LLM API key
-              <span className="muted">{settings.llm_key_saved ? "Key saved in Keychain" : "No key saved"}</span>
-            </p>
-            <p className="field">
-              Embedding API key
-              <span className="muted">
-                {settings.embedding_key_saved ? "Key saved in Keychain" : "No key saved"}
-              </span>
-            </p>
-            <label className="field">
-              LLM endpoint
-              <input
-                value={settings.llm_endpoint}
-                onChange={(e) => setSettings({ ...settings, llm_endpoint: e.target.value })}
-                onBlur={() => void persist(settings)}
-              />
-            </label>
-            <label className="field">
-              LLM model
-              <input
-                value={settings.llm_model}
-                onChange={(e) => setSettings({ ...settings, llm_model: e.target.value })}
-                onBlur={() => void persist(settings)}
-              />
-            </label>
-            <button className="btn" onClick={() => setSecretName("mineru_api")}>
-              Set MinerU Key…
-            </button>{" "}
-            <button className="btn" onClick={() => void removeSecret("mineru_api").then(setSettings)}>
-              Remove MinerU Key
-            </button>
-            <div style={{ height: 8 }} />
-            <button className="btn" onClick={() => setSecretName("llm_api")}>
-              Set LLM Key…
-            </button>{" "}
-            <button className="btn" onClick={() => void removeSecret("llm_api").then(setSettings)}>
-              Remove LLM Key
-            </button>
-            <div style={{ height: 8 }} />
-            <button className="btn" onClick={() => setSecretName("embedding_api")}>
-              Set Embedding Key…
-            </button>{" "}
-            <button className="btn" onClick={() => void removeSecret("embedding_api").then(setSettings)}>
-              Remove Embedding Key
-            </button>
-            {secretName && (
-              <form
-                className="field"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void setSecret(secretName, secretValue).then((next) => {
-                    setSettings(next);
-                    setSecretName(null);
-                    setSecretValue("");
-                  });
-                }}
-              >
-                <label>
-                  {secretName === "mineru_api"
-                    ? "MinerU key"
-                    : secretName === "embedding_api"
-                      ? "Embedding key"
-                      : "LLM key"}
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    value={secretValue}
-                    onChange={(e) => setSecretValue(e.target.value)}
-                  />
-                </label>
-                <button className="btn-prominent" type="submit">
-                  Save Key
-                </button>
-              </form>
-            )}
-          </>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -1103,17 +792,6 @@ function toEdit(item: ReviewItem): QuestionEdit {
     source_year: item.question.source_year,
     alt_text: item.question.images[0]?.alt_text ?? "",
   };
-}
-
-function statusLabel(status: string): string {
-  if (status === "needs_review") return "Needs Review";
-  if (status === "approved" || status === "done") return "Approved";
-  if (status === "failed") return "Failed";
-  if (status === "running") return "Running";
-  if (status === "queued") return "Queued";
-  if (status === "draft") return "Draft";
-  if (status === "archived") return "Archived";
-  return status.replace(/_/g, " ");
 }
 
 function statusClass(status: string): string {

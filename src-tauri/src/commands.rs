@@ -675,3 +675,38 @@ pub fn restore_deleted(app: AppHandle, undo: crate::delete::DeleteUndo) -> Resul
     let state = app.state::<AppState>();
     with_lib(&state, |lib| crate::delete::restore(lib, &undo))
 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiState {
+    pub workspace: String,
+    pub exam_id: Option<i64>,
+}
+
+#[tauri::command]
+pub fn get_ui_state(app: AppHandle) -> Result<UiState, String> {
+    let state = app.state::<AppState>();
+    with_lib(&state, |lib| {
+        Ok(UiState {
+            workspace: lib
+                .get_setting("last_workspace")?
+                .unwrap_or_else(|| "import".into()),
+            exam_id: lib
+                .get_setting("last_exam_id")?
+                .and_then(|v| v.parse().ok()),
+        })
+    })
+}
+
+#[tauri::command]
+pub fn save_ui_state(app: AppHandle, workspace: String, exam_id: Option<i64>) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    with_lib(&state, |lib| {
+        lib.put_setting("last_workspace", &workspace)?;
+        match exam_id {
+            Some(id) => lib.put_setting("last_exam_id", &id.to_string())?,
+            None => lib.put_setting("last_exam_id", "")?,
+        }
+        Ok(())
+    })
+}

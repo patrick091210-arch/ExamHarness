@@ -44,45 +44,44 @@ export function FirstLaunch({
   return (
     <div className="wizard-backdrop" role="dialog" aria-modal="true" aria-labelledby="wizard-title">
       <div className="wizard">
-        <h1 id="wizard-title">Set Up APForge</h1>
+        <h1 id="wizard-title">欢迎使用 APForge</h1>
         {step === 0 && (
           <>
             <p>
-              APForge keeps a local question bank and compiles exams on this Mac. Mock mode works
-              without API keys.
+              把 AP 真题变成你自己的题库，一键组出可打印的试卷。所有题目都保存在这台 Mac 上。
             </p>
             <p className="muted">
               {current.tectonic_available
-                ? "Tectonic is available for compile."
-                : "Tectonic was not found. Compile can use system XeLaTeX if it is installed."}
+                ? "高精度试卷排版已就绪"
+                : "高精度排版组件缺失，请重新安装 APForge"}
             </p>
           </>
         )}
         {step === 1 && (
           <>
-            <p>Check API connectivity, or continue in mock mode when keys are absent.</p>
+            <p>连接服务后，就能识别你自己的试卷。</p>
             <p className={current.connectivity === "failed" ? "status-error" : "muted"}>
               {current.connectivity_detail}
             </p>
             <p className="caption">
-              MinerU key: {current.mineru_key_saved ? "saved" : "none"} · LLM key:{" "}
-              {current.llm_key_saved ? "saved" : "none"} · Embedding key:{" "}
-              {current.embedding_key_saved ? "saved" : "none"}
+              文档识别密钥：{current.mineru_key_saved ? "已保存" : "未填写"} · AI 模型密钥：
+              {current.llm_key_saved ? "已保存" : "未填写"} · 智能搜题密钥：
+              {current.embedding_key_saved ? "已保存" : "未填写"}
             </p>
             <button className="btn" type="button" onClick={() => void check()} disabled={busy}>
-              Check Connection
+              检测连接
             </button>
           </>
         )}
         {step === 2 && (
           <>
-            <p>Choose the default exam template. You can change this later for each exam.</p>
+            <p>默认试卷样式可以稍后在组卷时再选。</p>
             <label className="field">
-              Default template
+              默认试卷
               <select value={template} onChange={(e) => setTemplate(e.target.value)}>
-                <option value="mixed">Mixed MCQ and FRQ</option>
-                <option value="ap_mcq">AP MCQ</option>
-                <option value="ap_frq">AP FRQ</option>
+                <option value="mixed">选择题和简答题</option>
+                <option value="ap_mcq">仅选择题</option>
+                <option value="ap_frq">仅简答题</option>
               </select>
             </label>
           </>
@@ -94,16 +93,16 @@ export function FirstLaunch({
         )}
         <div className="wizard-actions">
           <button className="btn" type="button" onClick={() => void finish(true)} disabled={busy}>
-            Use Mock Mode
+            先用示例题体验
           </button>
           {step > 0 && (
             <button className="btn" type="button" onClick={() => setStep(step - 1)} disabled={busy}>
-              Back
+              上一步
             </button>
           )}
           {step < 2 ? (
             <button className="btn-prominent" type="button" onClick={() => setStep(step + 1)}>
-              Continue
+              下一步
             </button>
           ) : (
             <button
@@ -112,7 +111,7 @@ export function FirstLaunch({
               disabled={busy}
               onClick={() => void finish(!keysPresent)}
             >
-              Done
+              开始使用
             </button>
           )}
         </div>

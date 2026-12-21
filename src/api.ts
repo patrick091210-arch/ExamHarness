@@ -168,6 +168,23 @@ export async function libraryPath(): Promise<string> {
   return invoke("library_path");
 }
 
+export async function getUiState(): Promise<{ workspace: string; examId: number | null }> {
+  if (!inTauri()) return { workspace: "import", examId: null };
+  return invoke("get_ui_state");
+}
+
+export async function saveUiState(workspace: string, examId: number | null): Promise<void> {
+  if (!inTauri()) return;
+  return invoke("save_ui_state", { workspace, examId });
+}
+
+export async function revealLibrary(): Promise<void> {
+  if (!inTauri()) return;
+  const path = await libraryPath();
+  const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+  await revealItemInDir(path);
+}
+
 export async function onImportProgress(
   handler: (progress: ImportProgress) => void,
 ): Promise<() => void> {

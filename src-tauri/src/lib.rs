@@ -37,6 +37,14 @@ pub fn run() {
             }));
             app.manage(state);
             menu::install_menu(app.handle())?;
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_effects(
+                    tauri::window::EffectsBuilder::new()
+                        .effect(tauri::window::Effect::Sidebar)
+                        .build(),
+                );
+            }
             if std::env::var("APFORGE_TASK_GALLERY").ok().as_deref() == Some("1") {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.eval("window.location.replace('/?window=task-gallery')");
@@ -96,7 +104,9 @@ pub fn run() {
             commands::preview_delete_import,
             commands::delete_import,
             commands::restore_deleted,
-            commands::check_services
+            commands::check_services,
+            commands::get_ui_state,
+            commands::save_ui_state
         ])
         .run(tauri::generate_context!())
         .expect("error while running APForge");

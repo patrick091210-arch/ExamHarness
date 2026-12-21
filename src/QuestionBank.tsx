@@ -126,9 +126,9 @@ export function QuestionBank({
   if (bankEmpty) {
     return (
       <div className="empty">
-        <p>No approved questions yet. Review an import to fill the bank.</p>
+        <p>题库还是空的。导入一份试卷，核对后就会出现在这里。</p>
         <button className="btn-prominent" onClick={onGoImport}>
-          Go to Import & Review
+          导入试卷
         </button>
       </div>
     );
@@ -142,28 +142,28 @@ export function QuestionBank({
             {error}
           </p>
         )}
-        {loading && <p className="caption bank-status">Searching the bank…</p>}
+        {loading && <p className="caption bank-status">正在搜索…</p>}
         {!loading && hits.length === 0 && (
           <div className="empty">
-            <p>No questions match this search. Clear a filter or try different words.</p>
+            <p>没有找到符合条件的题目。</p>
           </div>
         )}
         {hits.length > 0 && (
           <table className="bank-table">
             <thead>
               <tr>
-                <th scope="col">Figure</th>
-                <SortHeader label="Stem" column="stem" sort={sort} dir={sortDir} onSort={toggleSort} />
-                <SortHeader label="Kind" column="kind" sort={sort} dir={sortDir} onSort={toggleSort} />
-                <SortHeader label="Unit" column="unit" sort={sort} dir={sortDir} onSort={toggleSort} />
+                <th scope="col">配图</th>
+                <SortHeader label="题干" column="stem" sort={sort} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="题型" column="kind" sort={sort} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="单元" column="unit" sort={sort} dir={sortDir} onSort={toggleSort} />
                 <SortHeader
-                  label="Difficulty"
+                  label="难度"
                   column="difficulty"
                   sort={sort}
                   dir={sortDir}
                   onSort={toggleSort}
                 />
-                <SortHeader label="Status" column="status" sort={sort} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="状态" column="status" sort={sort} dir={sortDir} onSort={toggleSort} />
               </tr>
             </thead>
             <tbody>
@@ -183,11 +183,11 @@ export function QuestionBank({
         )}
       </div>
       {inspector && (
-        <aside className="pane inspector-pane bank-inspector" aria-label="Inspector">
+        <aside className="pane inspector-pane bank-inspector" aria-label="详情">
           <div className="inspector-body">
-            <h2>Filters</h2>
+            <h2>筛选</h2>
             <label className="field">
-              Subject
+              科目
               <select
                 value={filters.subject_id ?? ""}
                 onChange={(e) =>
@@ -197,7 +197,7 @@ export function QuestionBank({
                   })
                 }
               >
-                <option value="">All subjects</option>
+                <option value="">全部科目</option>
                 {subjects.map((subject) => (
                   <option key={subject.id} value={subject.id}>
                     {subject.name}
@@ -206,23 +206,23 @@ export function QuestionBank({
               </select>
             </label>
             <label className="field">
-              Kind
+              题型
               <select
                 value={filters.kind ?? ""}
                 onChange={(e) => setFilters({ ...filters, kind: e.target.value || null })}
               >
-                <option value="">All kinds</option>
-                <option value="mcq">MCQ</option>
-                <option value="frq">FRQ</option>
+                <option value="">全部题型</option>
+                <option value="mcq">选择题</option>
+                <option value="frq">简答题</option>
               </select>
             </label>
             <label className="field">
-              Unit
+              单元
               <select
                 value={filters.unit ?? ""}
                 onChange={(e) => setFilters({ ...filters, unit: e.target.value || null })}
               >
-                <option value="">All units</option>
+                <option value="">全部单元</option>
                 {units.map((unit) => (
                   <option key={unit} value={unit}>
                     {unit}
@@ -231,7 +231,7 @@ export function QuestionBank({
               </select>
             </label>
             <label className="field">
-              Image
+              配图
               <select
                 value={filters.has_image === null ? "" : filters.has_image ? "yes" : "no"}
                 onChange={(e) =>
@@ -241,13 +241,13 @@ export function QuestionBank({
                   })
                 }
               >
-                <option value="">Any</option>
-                <option value="yes">Has image</option>
-                <option value="no">No image</option>
+                <option value="">不限</option>
+                <option value="yes">有配图</option>
+                <option value="no">无配图</option>
               </select>
             </label>
             <label className="field">
-              Difficulty
+              难度
               <select
                 value={filters.difficulty ?? ""}
                 onChange={(e) =>
@@ -257,7 +257,7 @@ export function QuestionBank({
                   })
                 }
               >
-                <option value="">Any difficulty</option>
+                <option value="">不限难度</option>
                 {[1, 2, 3, 4, 5].map((value) => (
                   <option key={value} value={value}>
                     {value}
@@ -266,7 +266,7 @@ export function QuestionBank({
               </select>
             </label>
             <button className="btn" type="button" onClick={() => setFilters(EMPTY_FILTERS)}>
-              Clear Filters
+              清除全部
             </button>
 
             {selected && (
@@ -372,7 +372,7 @@ function BankRow({
       <td>{question.unit || "—"}</td>
       <td>{question.difficulty ?? "—"}</td>
       <td>
-        <span className="status-ok">Approved</span>
+        <span className="status-ok">已入库</span>
       </td>
     </tr>
   );
@@ -403,11 +403,11 @@ function BankInspector({
 }) {
   return (
     <div className="bank-detail">
-      <h2>Item</h2>
-      <p className="status-ok">Approved</p>
+      <h2>本题</h2>
+      <p className="status-ok">已入库</p>
       <p className="muted">
-        {question.kind.toUpperCase()} · Unit {question.unit || "—"} · {question.subject_code}
-        {question.difficulty ? ` · Difficulty ${question.difficulty}` : ""}
+        {question.kind.toUpperCase()} · 单元 {question.unit || "—"} · {question.subject_code}
+        {question.difficulty ? ` · 难度 ${question.difficulty}` : ""}
       </p>
       {!editing && (
         <>
@@ -425,24 +425,24 @@ function BankInspector({
               {image.data_url && !image.missing ? (
                 <img src={image.data_url} alt={image.alt_text || "Bound figure"} />
               ) : (
-                <p className="status-error">Missing image</p>
+                <p className="status-error">图片缺失</p>
               )}
               <figcaption className="caption">{image.alt_text || image.rel_path}</figcaption>
             </figure>
           ))}
-          <h3>Answer</h3>
-          <KatexPreview markdown={question.answer_key || "No answer recorded."} images={[]} />
-          <h3>Explanation</h3>
+          <h3>答案</h3>
+          <KatexPreview markdown={question.answer_key || "尚未填写答案。"} images={[]} />
+          <h3>解析</h3>
           <KatexPreview
-            markdown={question.explanation_md || question.scoring_notes_md || "No explanation recorded."}
+            markdown={question.explanation_md || question.scoring_notes_md || "尚未填写解析。"}
             images={[]}
           />
           <div className="editor-actions">
             <button className="btn" type="button" onClick={onEdit}>
-              Edit
+              编辑
             </button>
             <button className="btn" type="button" onClick={onAddToExam}>
-              Add to Exam
+              加入试卷
             </button>
             <button className="btn" type="button" onClick={() => void onDelete()}>
               删除
@@ -453,8 +453,8 @@ function BankInspector({
       {editing && (
         <BankEditor question={question} subjects={subjects} onCancel={onCancel} onSaved={onSaved} />
       )}
-      <h3>Similar items</h3>
-      {similar.length === 0 && <p className="caption">No similar approved items yet.</p>}
+      <h3>相似题目</h3>
+      {similar.length === 0 && <p className="caption">题库里暂时没有相似的题。</p>}
       {similar.map((hit) => (
         <button
           key={hit.question.id}
@@ -493,7 +493,7 @@ function BankEditor({
     try {
       await saveQuestion(draft);
       await onSaved();
-      setMessage("Saved.");
+      setMessage("已保存");
     } catch (err) {
       setMessage(String(err));
     }
@@ -508,15 +508,15 @@ function BankEditor({
     >
       <div className="editor-actions">
         <button className="btn-prominent" type="submit">
-          Save Edits
+          保存修改
         </button>
         <button className="btn" type="button" onClick={onCancel}>
-          Cancel
+          取消
         </button>
         {message && <span className="caption">{message}</span>}
       </div>
       <label className="field">
-        Stem LaTeX
+        题干
         <textarea
           value={draft.stem_md}
           onChange={(e) => setDraft({ ...draft, stem_md: e.target.value })}
@@ -525,7 +525,7 @@ function BankEditor({
       {draft.kind === "mcq" &&
         draft.choices.map((choice, index) => (
           <label className="field" key={choice.key}>
-            Choice {choice.key}
+            选项 {choice.key}
             <textarea
               value={choice.text_md}
               onChange={(e) => {
@@ -537,21 +537,21 @@ function BankEditor({
           </label>
         ))}
       <label className="field">
-        Answer
+        答案
         <input
           value={draft.answer_key ?? ""}
           onChange={(e) => setDraft({ ...draft, answer_key: e.target.value })}
         />
       </label>
       <label className="field">
-        Explanation
+        解析
         <textarea
           value={draft.explanation_md ?? ""}
           onChange={(e) => setDraft({ ...draft, explanation_md: e.target.value })}
         />
       </label>
       <label className="field">
-        Subject
+        科目
         <select
           value={draft.subject_id}
           onChange={(e) => setDraft({ ...draft, subject_id: Number(e.target.value) })}
@@ -564,18 +564,18 @@ function BankEditor({
         </select>
       </label>
       <label className="field">
-        Kind
+        题型
         <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
-          <option value="mcq">MCQ</option>
-          <option value="frq">FRQ</option>
+          <option value="mcq">选择题</option>
+          <option value="frq">简答题</option>
         </select>
       </label>
       <label className="field">
-        Unit
+        单元
         <input value={draft.unit ?? ""} onChange={(e) => setDraft({ ...draft, unit: e.target.value })} />
       </label>
       <label className="field">
-        Difficulty
+        难度
         <input
           type="number"
           min={1}
