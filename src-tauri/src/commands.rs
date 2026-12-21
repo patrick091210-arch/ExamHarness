@@ -24,6 +24,7 @@ pub struct AppState {
     pub lib: Mutex<Library>,
     pub secrets: OsKeychain,
     pub tasks: std::sync::Arc<crate::tasks::TaskRegistry>,
+    #[allow(dead_code)]
     pub library_root: PathBuf,
 }
 
