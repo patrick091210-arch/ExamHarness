@@ -64,6 +64,48 @@ impl Library {
                 params![now()],
             )?;
         }
+        if applied.unwrap_or(0) < 4 {
+            self.rebuild_questions_fts_if_contentless()?;
+            self.conn.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (4, ?1)",
+                params![now()],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Libraries created before migration 4 have a contentless FTS index that
+    /// cannot delete rows, so edited questions kept their old terms. The index
+    /// is derived from `questions`, so it is recreated and refilled.
+    fn rebuild_questions_fts_if_contentless(&self) -> AppResult<()> {
+        let sql: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE name = 'questions_fts'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if sql.is_some_and(|s| s.contains("contentless_delete")) {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute_batch(
+            "DROP TABLE IF EXISTS questions_fts;
+             CREATE VIRTUAL TABLE questions_fts USING fts5(
+               stem_md, choices_text, explanation_md, tags, unit, skill,
+               content = '', contentless_delete = 1, tokenize = 'porter unicode61'
+             );",
+        )?;
+        let ids: Vec<i64> = {
+            let mut stmt = self.conn.prepare("SELECT id FROM questions ORDER BY id")?;
+            let rows = stmt.query_map([], |row| row.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for id in ids {
+            self.index_question(id)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -539,21 +581,30 @@ impl Library {
     }
 
     pub fn upsert_embedding_model(&self, name: &str, dimensions: i64, provider: &str) -> AppResult<i64> {
+        if let Some(id) = self.find_embedding_model_id(name)? {
+            return Ok(id);
+        }
         self.conn.execute(
-            "INSERT OR IGNORE INTO embedding_models(name, dimensions, provider, created_at)
+            "INSERT INTO embedding_models(name, dimensions, provider, created_at)
              VALUES (?1, ?2, ?3, ?4)",
             params![name, dimensions, provider, now()],
         )?;
-        self.embedding_model_id_for(name)
+        Ok(self.conn.last_insert_rowid())
     }
 
     pub fn embedding_model_id_for(&self, name: &str) -> AppResult<i64> {
+        self.find_embedding_model_id(name)?
+            .ok_or_else(|| AppError::msg(format!("Unknown embedding model {name}.")))
+    }
+
+    fn find_embedding_model_id(&self, name: &str) -> AppResult<Option<i64>> {
         self.conn
             .query_row(
-                "SELECT id FROM embedding_models WHERE name = ?1",
+                "SELECT id FROM embedding_models WHERE name = ?1 ORDER BY id LIMIT 1",
                 params![name],
                 |row| row.get(0),
             )
+            .optional()
             .map_err(Into::into)
     }
 
@@ -570,7 +621,7 @@ impl Library {
 
     pub fn embedding_models(&self) -> AppResult<Vec<crate::models::EmbeddingModelInfo>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, dimensions, provider FROM embedding_models ORDER BY id",
+            "SELECT MIN(id), name, dimensions, provider FROM embedding_models GROUP BY name ORDER BY MIN(id)",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(crate::models::EmbeddingModelInfo {
@@ -867,9 +918,8 @@ impl Library {
                     .join(" ")
             })
             .unwrap_or_default();
-        let _ = self
-            .conn
-            .execute("DELETE FROM questions_fts WHERE rowid = ?1", params![id]);
+        self.conn
+            .execute("DELETE FROM questions_fts WHERE rowid = ?1", params![id])?;
         self.conn.execute(
             "INSERT INTO questions_fts(rowid, stem_md, choices_text, explanation_md, tags, unit, skill)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -968,35 +1018,28 @@ fn sanitize_fts(query: &str) -> String {
         "a", "an", "the", "of", "to", "in", "on", "for", "and", "or", "is", "at", "by", "from",
         "with", "as", "that", "this", "which", "what",
     ];
+    // Punctuation inside a word becomes a phrase break, matching how the
+    // unicode61 tokenizer indexed it: "CHA-4.C" -> "cha 4 c", "v(t)" -> "v t".
+    let phrase = |token: &str| -> String {
+        token
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
     let tokens: Vec<String> = query
         .split_whitespace()
-        .filter_map(|token| {
-            let cleaned: String = token
-                .chars()
-                .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
-                .collect::<String>()
-                .to_lowercase();
-            if cleaned.is_empty() || STOP.contains(&cleaned.as_str()) {
-                None
-            } else {
-                Some(cleaned)
-            }
-        })
+        .map(phrase)
+        .filter(|cleaned| !cleaned.is_empty() && !STOP.contains(&cleaned.as_str()))
         .collect();
     let tokens = if tokens.is_empty() {
         query
             .split_whitespace()
-            .filter_map(|token| {
-                let cleaned: String = token
-                    .chars()
-                    .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
-                    .collect();
-                if cleaned.is_empty() {
-                    None
-                } else {
-                    Some(cleaned)
-                }
-            })
+            .map(phrase)
+            .filter(|cleaned| !cleaned.is_empty())
             .collect()
     } else {
         tokens

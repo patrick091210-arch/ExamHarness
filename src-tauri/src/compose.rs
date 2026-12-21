@@ -67,10 +67,12 @@ pub fn parse_natural_language(lib: &Library, text: &str) -> AppResult<ExamBluepr
     units.sort();
     units.dedup();
 
-    let mcq_count = capture_count(&lower, &["mcq", "multiple choice", "multiple-choice"]).unwrap_or(2);
-    let frq_count = capture_count(&lower, &["frq", "free response", "free-response"]).unwrap_or(1);
-    let difficulty = capture_count(&lower, &["difficulty"]);
-    let time_limit_minutes = capture_count(&lower, &["minute", "minutes", "min"]);
+    let mcq_count =
+        capture_count(&lower, &["mcq", "multiple choice", "multiple-choice"], true).unwrap_or(2);
+    let frq_count =
+        capture_count(&lower, &["frq", "free response", "free-response"], true).unwrap_or(1);
+    let difficulty = capture_count(&lower, &["difficulty"], false);
+    let time_limit_minutes = capture_count(&lower, &["minute", "minutes", "min"], true);
     let must_include_figures = lower.contains("figure")
         || lower.contains("graph")
         || lower.contains("diagram")
@@ -101,24 +103,34 @@ pub fn parse_natural_language(lib: &Library, text: &str) -> AppResult<ExamBluepr
     Ok(blueprint)
 }
 
-fn capture_count(text: &str, labels: &[&str]) -> Option<i64> {
+/// Reads the number written next to a label ("2 MCQ", "difficulty 3", "MCQ: 4").
+/// Only a number directly adjacent to the label counts, so "1 FRQ, difficulty 3"
+/// does not read the FRQ count as the difficulty.
+fn capture_count(text: &str, labels: &[&str], number_first: bool) -> Option<i64> {
     for label in labels {
-        if let Some(idx) = text.find(label) {
+        for (idx, _) in text.match_indices(label) {
             let before = text[..idx].trim_end();
-            if let Some(num) = before
-                .rsplit(|c: char| !c.is_ascii_digit())
-                .find(|s| !s.is_empty())
-                .and_then(|s| s.parse().ok())
-            {
-                return Some(num);
-            }
-            let after = text[idx + label.len()..].trim_start();
-            if let Some(num) = after
-                .split(|c: char| !c.is_ascii_digit())
-                .find(|s| !s.is_empty())
-                .and_then(|s| s.parse().ok())
-            {
-                return Some(num);
+            let digits_before = before.len()
+                - before
+                    .trim_end_matches(|c: char| c.is_ascii_digit())
+                    .len();
+            let before_num = before[before.len() - digits_before..].parse().ok();
+            let after = text[idx + label.len()..]
+                .trim_start()
+                .trim_start_matches([':', '='])
+                .trim_start();
+            let digits_after = after.len()
+                - after
+                    .trim_start_matches(|c: char| c.is_ascii_digit())
+                    .len();
+            let after_num = after[..digits_after].parse().ok();
+            let found = if number_first {
+                before_num.or(after_num)
+            } else {
+                after_num.or(before_num)
+            };
+            if found.is_some() {
+                return found;
             }
         }
     }
@@ -148,6 +160,36 @@ pub fn compose_exam(
         (false, true) => "ap_frq",
         _ => "ap_mcq",
     };
+    let candidates = retrieve_candidates(lib, secrets, &blueprint)?;
+    let composer = build_composer(lib, secrets)?;
+    let selection = composer.select(&blueprint, &candidates)?;
+    let candidate_ids: HashSet<i64> = candidates.iter().map(|c| c.question_id).collect();
+    let mut chosen = Vec::new();
+    let mut seen = HashSet::new();
+    let mut ignored = 0usize;
+    for item in selection.items {
+        if !candidate_ids.contains(&item.question_id) {
+            ignored += 1;
+            continue;
+        }
+        if seen.insert(item.question_id) {
+            let question = lib.load_question(item.question_id)?;
+            chosen.push((item.question_id, question.kind, item.reason));
+        }
+    }
+    if chosen.is_empty() {
+        return Err(AppError::msg(
+            "The composer did not pick any approved candidate. Compose again, or switch to Mock mode.",
+        ));
+    }
+    let mut notes = selection.coverage_notes;
+    if ignored > 0 {
+        notes.push(format!(
+            "Ignored {ignored} selected item(s) that were not approved candidates for this blueprint."
+        ));
+    }
+    chosen = enforce_stimulus_integrity(lib, chosen)?;
+    let coverage = coverage_for(lib, &blueprint, &chosen, notes)?;
     let exam_id = lib.create_exam(
         &blueprint.title,
         subject_id,
@@ -156,19 +198,6 @@ pub fn compose_exam(
         blueprint.request_text.as_deref(),
         Some(&blueprint),
     )?;
-    let candidates = retrieve_candidates(lib, secrets, &blueprint)?;
-    let composer = build_composer(lib, secrets)?;
-    let selection = composer.select(&blueprint, &candidates)?;
-    let mut chosen = Vec::new();
-    let mut seen = HashSet::new();
-    for item in selection.items {
-        if seen.insert(item.question_id) {
-            let question = lib.load_question(item.question_id)?;
-            chosen.push((item.question_id, question.kind, item.reason));
-        }
-    }
-    chosen = enforce_stimulus_integrity(lib, chosen)?;
-    let coverage = coverage_for(lib, &blueprint, &chosen, selection.coverage_notes)?;
     lib.save_exam_selection(exam_id, &chosen, &coverage)?;
     lib.load_exam(exam_id)
 }

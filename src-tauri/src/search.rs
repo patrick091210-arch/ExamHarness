@@ -6,6 +6,8 @@ use crate::models::{BankSearchQuery, QuestionRecord, SearchHit};
 use std::collections::{HashMap, HashSet};
 
 const RRF_K: f32 = 60.0;
+/// sqlite-vec rejects KNN queries with k above 4096.
+const MAX_KNN_K: usize = 4096;
 
 pub fn search_bank(
     lib: &Library,
@@ -139,7 +141,11 @@ fn vector_rank(
 ) -> AppResult<Vec<(i64, f32, Option<f32>, Option<f32>)>> {
     let allowed: HashSet<i64> = candidates.iter().copied().collect();
     let vector = embed_query(lib, secrets, text)?;
-    let knn = lib.vec_search(&vector, candidates.len().max(8))?;
+    // The KNN runs over every stored vector before the filter, so k must cover the
+    // whole table or filtered candidates fall outside the global top k.
+    let stored = usize::try_from(lib.embedding_count()?).unwrap_or(0);
+    let k = stored.max(candidates.len()).clamp(1, MAX_KNN_K);
+    let knn = lib.vec_search(&vector, k)?;
     let mut out = Vec::new();
     for (rank, (id, distance)) in knn.into_iter().enumerate() {
         if allowed.contains(&id) {

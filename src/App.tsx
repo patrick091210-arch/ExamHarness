@@ -95,6 +95,36 @@ function PrimaryWindow() {
     }
   }
 
+  // The menu listener is registered once, so it calls through a ref that is
+  // reassigned every render; a direct closure would keep the first render's state.
+  const menuHandler = useRef<(id: string) => void>(() => {});
+  menuHandler.current = (id: string) => {
+    if (id === "import") void startImport();
+    if (id === "toggle_sidebar") setSidebar((v) => !v);
+    if (id === "toggle_inspector") setInspector((v) => !v);
+    if (id === "search" || id === "find") searchRef.current?.focus();
+    if (id === "view_import") setWorkspace("import");
+    if (id === "view_bank") setWorkspace("bank");
+    if (id === "view_studio") setWorkspace("studio");
+    if (id === "view_history") setWorkspace("history");
+    if (id === "approve" && selectedId) void approveSelected();
+    if (id === "reveal_bank") setWorkspace("bank");
+    if (id === "help") setHelpOpen(true);
+    if (id === "new_exam") {
+      setWorkspace("studio");
+      setExam(null);
+    }
+    if (id === "compile") {
+      setWorkspace("studio");
+      setCompileNonce((n) => n + 1);
+    }
+    if (id === "export_pdf") {
+      setWorkspace("studio");
+      setExportNonce((n) => n + 1);
+    }
+    if (id === "add_to_exam") setWorkspace("studio");
+  };
+
   useEffect(() => {
     if (!inTauri()) {
       setError("Open APForge as the desktop app to import and save. Mock ingest is covered by the Rust end-to-end test.");
@@ -109,32 +139,7 @@ function PrimaryWindow() {
     onImportProgress(setProgress).then((fn) => {
       stopProgress = fn;
     });
-    onMenu((id) => {
-      if (id === "import") void startImport();
-      if (id === "toggle_sidebar") setSidebar((v) => !v);
-      if (id === "toggle_inspector") setInspector((v) => !v);
-      if (id === "search" || id === "find") searchRef.current?.focus();
-      if (id === "view_import") setWorkspace("import");
-      if (id === "view_bank") setWorkspace("bank");
-      if (id === "view_studio") setWorkspace("studio");
-      if (id === "view_history") setWorkspace("history");
-      if (id === "approve" && selectedId) void approveSelected();
-      if (id === "reveal_bank") setWorkspace("bank");
-      if (id === "help") setHelpOpen(true);
-      if (id === "new_exam") {
-        setWorkspace("studio");
-        setExam(null);
-      }
-      if (id === "compile") {
-        setWorkspace("studio");
-        setCompileNonce((n) => n + 1);
-      }
-      if (id === "export_pdf") {
-        setWorkspace("studio");
-        setExportNonce((n) => n + 1);
-      }
-      if (id === "add_to_exam") setWorkspace("studio");
-    }).then((fn) => {
+    onMenu((id) => menuHandler.current(id)).then((fn) => {
       stopMenu = fn;
     });
     return () => {
@@ -429,10 +434,14 @@ function ImportReview({
               {selected.stimulus && (
                 <>
                   <h2 style={{ fontSize: 15, marginTop: 0 }}>{selected.stimulus.title || "Stimulus"}</h2>
-                  <KatexPreview markdown={selected.stimulus.body_md} images={selected.stimulus.images} />
+                  <div style={{ marginBottom: 12 }}>
+                    <KatexPreview markdown={selected.stimulus.body_md} images={selected.stimulus.images} />
+                  </div>
                 </>
               )}
-              <KatexPreview markdown={selected.question.stem_md} images={selected.question.images} />
+              <div>
+                <KatexPreview markdown={selected.question.stem_md} images={selected.question.images} />
+              </div>
               {selected.question.choices.map((choice) => (
                 <div key={choice.key} className="choice-line">
                   <strong>{choice.key}.</strong>{" "}
