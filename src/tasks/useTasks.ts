@@ -1,0 +1,105 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { inTauri } from "../api";
+import type { TaskProgressEvent, TaskSnapshot } from "./types";
+
+export type TaskView = {
+  latest: TaskProgressEvent;
+  activity: string[];
+  /** Displayed percent. It only moves toward the last real reported value. */
+  shownPct: number;
+};
+
+/**
+ * Subscribes to `task-progress`. Out-of-order events (seq <= last seen) are
+ * dropped. The displayed percent eases toward the reported percent and never
+ * exceeds it; it does not advance on its own when no event arrives.
+ */
+export function useTasks() {
+  const [tasks, setTasks] = useState<Record<string, TaskView>>({});
+  const seen = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!inTauri()) return;
+    let stop: (() => void) | undefined;
+    invoke<TaskSnapshot[]>("list_tasks")
+      .then((snaps) => {
+        setTasks((prev) => {
+          const next = { ...prev };
+          for (const snap of snaps) {
+            seen.current[snap.latest.taskId] = snap.latest.seq;
+            next[snap.latest.taskId] = {
+              latest: snap.latest,
+              activity: snap.activity,
+              shownPct: snap.latest.progressPct,
+            };
+          }
+          return next;
+        });
+      })
+      .catch(() => undefined);
+    listen<TaskProgressEvent>("task-progress", (event) => {
+      const payload = event.payload;
+      const last = seen.current[payload.taskId] ?? 0;
+      if (payload.seq <= last) return;
+      seen.current[payload.taskId] = payload.seq;
+      setTasks((prev) => {
+        const prior = prev[payload.taskId];
+        const activity = prior ? prior.activity.slice() : [];
+        if (payload.liveMessage && activity[activity.length - 1] !== payload.liveMessage) {
+          activity.push(payload.liveMessage);
+          if (activity.length > 20) activity.shift();
+        }
+        return {
+          ...prev,
+          [payload.taskId]: {
+            latest: payload,
+            activity,
+            shownPct: prior ? Math.min(prior.shownPct, payload.progressPct) : payload.progressPct,
+          },
+        };
+      });
+    }).then((fn) => {
+      stop = fn;
+    });
+    return () => stop?.();
+  }, []);
+
+  // Ease the displayed value toward the real value. This never invents progress:
+  // shownPct is clamped to the latest reported progressPct.
+  useEffect(() => {
+    let frame = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(64, now - last);
+      last = now;
+      setTasks((prev) => {
+        let changed = false;
+        const next: Record<string, TaskView> = {};
+        for (const [id, view] of Object.entries(prev)) {
+          const target = view.latest.progressPct;
+          if (view.shownPct >= target - 0.05) {
+            next[id] = view.shownPct === target ? view : { ...view, shownPct: target };
+            if (view.shownPct !== target) changed = true;
+            continue;
+          }
+          const shown = view.shownPct + (target - view.shownPct) * (1 - Math.exp(-dt / 120));
+          next[id] = { ...view, shownPct: Math.min(shown, target) };
+          changed = true;
+        }
+        return changed ? next : prev;
+      });
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  async function cancel(taskId: string) {
+    if (!inTauri()) return;
+    await invoke("cancel_task", { taskId });
+  }
+
+  return { tasks, cancel };
+}

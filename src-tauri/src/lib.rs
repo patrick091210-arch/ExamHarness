@@ -18,6 +18,10 @@ mod onboarding;
 mod qa;
 mod search;
 mod settings;
+// The task runtime is wired to commands in the next pull request; until then
+// its public surface is exercised only by its own tests.
+#[allow(dead_code)]
+mod tasks;
 
 use commands::AppState;
 use tauri::Manager;
@@ -29,6 +33,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let state = AppState::open_default().map_err(|e| e.to_string())?;
+            state.tasks.set_sink(std::sync::Arc::new(tasks::TauriSink {
+                app: app.handle().clone(),
+            }));
             app.manage(state);
             menu::install_menu(app.handle())?;
             Ok(())
@@ -74,7 +81,9 @@ pub fn run() {
             commands::get_onboarding,
             commands::complete_onboarding,
             commands::check_api_connectivity,
-            commands::engine_availability
+            commands::engine_availability,
+            commands::list_tasks,
+            commands::cancel_task
         ])
         .run(tauri::generate_context!())
         .expect("error while running APForge");
