@@ -21,7 +21,29 @@ import { PdfPreview } from "./PdfPreview";
 import type { CompileOutcome, ExamRecord, QaReport, QuestionRecord, Subject } from "./types";
 
 const DEFAULT_REQUEST =
-  "AP Calculus BC unit 3, 2 MCQ, 1 FRQ, difficulty 3, 45 minutes, include figures, exclude recent items";
+  "微积分 BC 第 3 单元，2 道选择题、1 道简答题，45 分钟，中等难度，要有图";
+
+const PRESETS = [
+  { name: "单元小测 15 分钟", text: "微积分 BC 第 3 单元，3 道选择题，15 分钟，中等难度", mcq: 3, frq: 0, minutes: 15, units: "3" },
+  { name: "期中模拟 45 分钟", text: "微积分 BC 第 2、3 单元，4 道选择题、2 道简答题，45 分钟，中等难度，要有图", mcq: 4, frq: 2, minutes: 45, units: "2,3" },
+  { name: "全真模拟", text: "微积分 BC，5 道选择题、2 道简答题，90 分钟，中等难度", mcq: 5, frq: 2, minutes: 90, units: "" },
+  { name: "错题巩固", text: "微积分 BC 第 3 单元，2 道选择题、1 道简答题，30 分钟，偏难", mcq: 2, frq: 1, minutes: 30, units: "3" },
+];
+
+function parseSentence(text: string): { mcq?: number; frq?: number; minutes?: number; units?: string; difficulty?: number } {
+  const mcq = text.match(/(\d+)\s*道?选择题/);
+  const frq = text.match(/(\d+)\s*道?简答/);
+  const minutes = text.match(/(\d+)\s*分钟/);
+  const units = text.match(/第\s*([0-9、,，\s]+)\s*单元/);
+  const difficulty = text.includes("偏难") || text.includes("较难") ? 4 : text.includes("容易") ? 2 : text.includes("中等") ? 3 : undefined;
+  return {
+    mcq: mcq ? Number(mcq[1]) : undefined,
+    frq: frq ? Number(frq[1]) : undefined,
+    minutes: minutes ? Number(minutes[1]) : undefined,
+    units: units ? units[1].replace(/[、，\s]+/g, ",") : undefined,
+    difficulty,
+  };
+}
 
 export function ExamStudio({
   inspector,
@@ -59,6 +81,11 @@ export function ExamStudio({
   const [compile, setCompile] = useState<CompileOutcome | null>(null);
   const [bank, setBank] = useState<QuestionRecord[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [replaceUndo, setReplaceUndo] = useState<{
+    examId: number;
+    previousId: number;
+    replacementId: number | null;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exportNote, setExportNote] = useState<string | null>(null);
   const [bankNote, setBankNote] = useState<string | null>(null);
@@ -114,6 +141,16 @@ export function ExamStudio({
     if (exportNonce > 0) void exportFiles();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exportNonce]);
+
+  useEffect(() => {
+    if (!exam || exam.items.length === 0) return;
+    const handle = window.setTimeout(() => {
+      void compilePreview();
+    }, 1500);
+    return () => window.clearTimeout(handle);
+    // D11: recompile 1.5s after the exam contents change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exam?.id, exam?.items.map((item) => item.question_id).join(",")]);
 
   useEffect(() => {
     if (!exam) {
@@ -331,7 +368,19 @@ export function ExamStudio({
             disabled={!selected}
             onClick={() =>
               selected &&
-              void replaceExamItem(exam.id, selected.question_id, false).then(applyExam).catch((err) => setError(String(err)))
+              void replaceExamItem(exam.id, selected.question_id, false)
+                .then((next) => {
+                  const replacement = next.items.find(
+                    (item) => !exam.items.some((old) => old.question_id === item.question_id),
+                  );
+                  setReplaceUndo({
+                    examId: exam.id,
+                    previousId: selected.question_id,
+                    replacementId: replacement?.question_id ?? null,
+                  });
+                  applyExam(next);
+                })
+                .catch((err) => setError(String(err)))
             }
           >
             换一道类似题
@@ -359,12 +408,46 @@ export function ExamStudio({
             移出试卷
           </button>
         </div>
+        {replaceUndo && exam && (
+          <p className="caption studio-busy">
+            已换成一道类似题
+            <button
+              className="btn"
+              type="button"
+                onClick={() => {
+                void addExamItem(replaceUndo.examId, replaceUndo.previousId)
+                  .then((next) =>
+                    replaceUndo.replacementId
+                      ? removeExamItem(replaceUndo.examId, replaceUndo.replacementId)
+                      : next,
+                  )
+                  .then(applyExam)
+                  .catch((err) => setError(String(err)));
+                setReplaceUndo(null);
+              }}
+            >
+              撤销
+            </button>
+          </p>
+        )}
         {exam.items.map((item, index) => (
           <button
             key={item.question_id}
+            draggable
             className={`queue-row ${exam.failing_question_id === item.question_id ? "failing-item" : ""}`}
             aria-selected={selected?.question_id === item.question_id}
             onClick={() => setSelectedId(item.question_id)}
+            onDragStart={(event) => event.dataTransfer.setData("text/plain", String(item.question_id))}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault();
+              const from = Number(event.dataTransfer.getData("text/plain"));
+              if (!from || from === item.question_id) return;
+              const ids = exam.items.map((row) => row.question_id).filter((id) => id !== from);
+              const at = ids.indexOf(item.question_id);
+              ids.splice(at, 0, from);
+              void reorderExamItems(exam.id, ids).then(applyExam).catch((err) => setError(String(err)));
+            }}
           >
             <strong>
               {index + 1}. {item.question.kind.toUpperCase()}
@@ -426,7 +509,10 @@ export function ExamStudio({
             生成预览
           </button>
           <button className="btn" type="button" onClick={() => void exportFiles()} disabled={!!busy}>
-            导出…
+            导出学生卷
+          </button>
+          <button className="btn" type="button" onClick={() => { setVariant("teacher"); void exportFiles(); }} disabled={!!busy}>
+            导出解析卷
           </button>
         </div>
         {busy && <p className="caption studio-busy">{busy}…</p>}
@@ -536,10 +622,45 @@ function RequestForm(props: {
       }}
     >
       <h2>组卷要求</h2>
+      <p className="caption">选一个场景开始</p>
+      <div className="chip-row">
+        {PRESETS.map((preset) => (
+          <button
+            key={preset.name}
+            className="btn"
+            type="button"
+            onClick={() => {
+              props.setRequest(preset.text);
+              props.setMcqCount(preset.mcq);
+              props.setFrqCount(preset.frq);
+              props.setMinutes(preset.minutes);
+              props.set单元(preset.units);
+            }}
+          >
+            {preset.name}
+          </button>
+        ))}
+      </div>
       <label className="field">
         用一句话描述你想要的试卷
-        <textarea value={props.request} onChange={(e) => props.setRequest(e.target.value)} />
+        <textarea
+          value={props.request}
+          onChange={(e) => {
+            const text = e.target.value;
+            props.setRequest(text);
+            const parsed = parseSentence(text);
+            if (parsed.mcq !== undefined) props.setMcqCount(parsed.mcq);
+            if (parsed.frq !== undefined) props.setFrqCount(parsed.frq);
+            if (parsed.minutes !== undefined) props.setMinutes(parsed.minutes);
+            if (parsed.units !== undefined) props.set单元(parsed.units);
+            if (parsed.difficulty !== undefined) props.set难度(parsed.difficulty);
+          }}
+        />
       </label>
+      <p className="caption">
+        我理解为：选择题 {props.mcqCount} · 简答题 {props.frqCount} · {props.minutes} 分钟
+        {props.units ? ` · 第 ${props.units} 单元` : ""}
+      </p>
       <label className="field">
         科目
         <select value={props.subjectCode} onChange={(e) => props.setSubjectCode(e.target.value)}>
