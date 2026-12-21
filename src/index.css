@@ -989,3 +989,16 @@ fieldset.field input[type="radio"] {
     display: none;
   }
 }
+
+.question-card .choice-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.question-card .choice-line input {
+  width: auto;
+  min-height: 16px;
+  margin-top: 2px;
+}
