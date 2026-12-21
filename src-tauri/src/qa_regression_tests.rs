@@ -1,0 +1,617 @@
+use crate::db::{Library, NewQuestion};
+use crate::ingest::{approve_question, run_import, IngestContext};
+use crate::keychain::{embedding_account, llm_account, MemoryKeychain, SecretStore};
+use crate::models::{BankSearchQuery, Choice, ComposeRequest, QuestionEdit};
+use std::fs;
+use tempfile::tempdir;
+
+fn open_temp_lib() -> (tempfile::TempDir, Library, MemoryKeychain) {
+    let dir = tempdir().unwrap();
+    let lib = Library::open(dir.path()).unwrap();
+    lib.put_setting("adapter_mode", "mock").unwrap();
+    (dir, lib, MemoryKeychain::default())
+}
+
+fn five_choices() -> Vec<Choice> {
+    ["A", "B", "C", "D", "E"]
+        .iter()
+        .map(|key| Choice {
+            key: (*key).into(),
+            text_md: format!("choice {key}"),
+        })
+        .collect()
+}
+
+fn insert_approved(lib: &Library, subject: &str, stem: &str, import_id: i64) -> i64 {
+    let subject_id = lib.subject_id_for_code(subject).unwrap();
+    let uuid = uuid::Uuid::new_v4().to_string();
+    let choices = five_choices();
+    lib.insert_question(NewQuestion {
+        uuid: &uuid,
+        subject_id,
+        stimulus_group_id: None,
+        kind: "mcq",
+        stem_md: stem,
+        choices: &choices,
+        answer_key: Some("A"),
+        explanation_md: None,
+        scoring_notes_md: None,
+        unit: Some("1"),
+        skill: None,
+        difficulty: Some(3),
+        calculator: None,
+        status: "approved",
+        import_id,
+    })
+    .unwrap()
+}
+
+fn query(text: &str, mode: &str) -> BankSearchQuery {
+    BankSearchQuery {
+        query: text.into(),
+        subject_id: None,
+        unit: None,
+        kind: None,
+        has_image: None,
+        difficulty: None,
+        mode: Some(mode.into()),
+        sort: None,
+        sort_dir: None,
+    }
+}
+
+fn mock_import(lib: &Library, secrets: &MemoryKeychain, dir: &std::path::Path) -> i64 {
+    let source = dir.join("calc-bc-sample.pdf");
+    fs::write(&source, b"%PDF-mock").unwrap();
+    let ctx = IngestContext { lib, secrets };
+    run_import(&ctx, &source, |_| {}).unwrap()
+}
+
+// ---------- exam request parsing ----------
+
+#[test]
+fn natural_language_difficulty_reads_the_number_after_the_label() {
+    let (_dir, lib, _secrets) = open_temp_lib();
+    let bp = crate::compose::parse_natural_language(
+        &lib,
+        "AP Calculus BC unit 3, 2 MCQ, 1 FRQ, difficulty 3, 45 minutes",
+    )
+    .unwrap();
+    assert_eq!(bp.mcq_count, 2);
+    assert_eq!(bp.frq_count, 1);
+    assert_eq!(bp.difficulty, Some(3));
+    assert_eq!(bp.time_limit_minutes, Some(45));
+
+    let bp = crate::compose::parse_natural_language(
+        &lib,
+        "Calculus BC, 45 minutes, difficulty 4, 3 MCQ",
+    )
+    .unwrap();
+    assert_eq!(bp.difficulty, Some(4));
+    assert_eq!(bp.mcq_count, 3);
+    assert_eq!(bp.time_limit_minutes, Some(45));
+
+    let bp = crate::compose::parse_natural_language(&lib, "Calculus BC unit 2 difficulty 4").unwrap();
+    assert_eq!(bp.difficulty, Some(4));
+    assert_eq!(bp.units, vec!["2".to_string()]);
+}
+
+#[test]
+fn natural_language_without_counts_uses_defaults() {
+    let (_dir, lib, _secrets) = open_temp_lib();
+    let bp = crate::compose::parse_natural_language(&lib, "").unwrap();
+    assert_eq!(bp.subject_code, "CALC_BC");
+    assert_eq!((bp.mcq_count, bp.frq_count), (2, 1));
+    assert_eq!(bp.difficulty, None);
+    assert_eq!(bp.time_limit_minutes, None);
+    assert!(!bp.must_include_figures && !bp.exclude_recent);
+
+    let bp = crate::compose::parse_natural_language(&lib, "AP Statistics practice").unwrap();
+    assert_eq!(bp.subject_code, "STATS");
+}
+
+// ---------- FTS5 keyword index ----------
+
+#[test]
+fn keyword_search_forgets_terms_removed_by_an_edit() {
+    let (dir, lib, secrets) = open_temp_lib();
+    let import_id = mock_import(&lib, &secrets, dir.path());
+    let items = lib.review_items_for_import(import_id).unwrap();
+    let first = items[0].question.clone();
+    approve_question(&lib, &secrets, first.id).unwrap();
+
+    let hits = crate::search::search_bank(&lib, &secrets, &query("acceleration", "fts")).unwrap();
+    assert!(hits.iter().any(|h| h.question.id == first.id));
+
+    crate::ingest::save_edit(
+        &lib,
+        &QuestionEdit {
+            id: first.id,
+            subject_id: first.subject_id,
+            kind: first.kind.clone(),
+            stem_md: "The jerk of the particle at $t = 2$ is".into(),
+            choices: first.choices.clone(),
+            answer_key: first.answer_key.clone(),
+            scoring_notes_md: first.scoring_notes_md.clone(),
+            explanation_md: first.explanation_md.clone(),
+            unit: first.unit.clone(),
+            skill: first.skill.clone(),
+            difficulty: first.difficulty,
+            tags: first.tags.clone(),
+            source_year: first.source_year,
+            alt_text: None,
+        },
+        None,
+    )
+    .unwrap();
+
+    let stale = crate::search::search_bank(&lib, &secrets, &query("acceleration", "fts")).unwrap();
+    assert!(
+        stale.iter().all(|h| h.question.id != first.id),
+        "edited stem no longer says acceleration, but keyword search still matched it"
+    );
+    let fresh = crate::search::search_bank(&lib, &secrets, &query("jerk", "fts")).unwrap();
+    assert!(fresh.iter().any(|h| h.question.id == first.id));
+}
+
+#[test]
+fn migration_rebuilds_a_legacy_contentless_fts_index() {
+    let dir = tempdir().unwrap();
+    let secrets = MemoryKeychain::default();
+    let id = {
+        let lib = Library::open(dir.path()).unwrap();
+        lib.conn
+            .execute_batch(
+                "DROP TABLE questions_fts;
+                 CREATE VIRTUAL TABLE questions_fts USING fts5(
+                   stem_md, choices_text, explanation_md, tags, unit, skill,
+                   content = '', tokenize = 'porter unicode61');
+                 DELETE FROM schema_migrations WHERE version = 4;",
+            )
+            .unwrap();
+        let import_id = lib.create_import("legacy", "pdf").unwrap();
+        let subject_id = lib.subject_id_for_code("CALC_BC").unwrap();
+        let choices = five_choices();
+        lib.conn
+            .execute(
+                "INSERT INTO questions(uuid, subject_id, kind, stem_md, choices_json, answer_key, status, import_id, created_at, updated_at)
+                 VALUES ('legacy-1', ?1, 'mcq', 'Estimate the integral with a Riemann sum', ?2, 'A', 'approved', ?3, 'now', 'now')",
+                rusqlite::params![subject_id, serde_json::to_string(&choices).unwrap(), import_id],
+            )
+            .unwrap();
+        lib.conn.last_insert_rowid()
+    };
+    let lib = Library::open(dir.path()).unwrap();
+    let sql: String = lib
+        .conn
+        .query_row("SELECT sql FROM sqlite_master WHERE name = 'questions_fts'", [], |r| r.get(0))
+        .unwrap();
+    assert!(sql.contains("contentless_delete"), "{sql}");
+    let hits = crate::search::search_bank(&lib, &secrets, &query("riemann", "fts")).unwrap();
+    assert_eq!(hits.iter().map(|h| h.question.id).collect::<Vec<_>>(), vec![id]);
+    let version: i64 = lib
+        .conn
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 4);
+}
+
+#[test]
+fn keyword_search_tolerates_fts_syntax_characters() {
+    let (_dir, lib, secrets) = open_temp_lib();
+    let import_id = lib.create_import("seed", "pdf").unwrap();
+    let id = insert_approved(&lib, "CALC_BC", "Find the derivative of x^2 + 3x", import_id);
+    for text in [
+        "\"derivative",
+        "derivative AND OR",
+        "x^2 + (3x)*",
+        "NEAR(",
+        "(derivative)",
+        "-derivative",
+        "''",
+        "   ",
+        "微积分",
+    ] {
+        let hits = crate::search::search_bank(&lib, &secrets, &query(text, "fts"))
+            .unwrap_or_else(|e| panic!("query {text:?} failed: {e}"));
+        if text.contains("derivative") {
+            assert!(hits.iter().any(|h| h.question.id == id), "query {text:?}");
+        }
+    }
+}
+
+#[test]
+fn keyword_search_matches_ced_tags_and_function_notation() {
+    let (dir, lib, secrets) = open_temp_lib();
+    let import_id = mock_import(&lib, &secrets, dir.path());
+    let first = lib.review_items_for_import(import_id).unwrap()[0].question.clone();
+    approve_question(&lib, &secrets, first.id).unwrap();
+    assert!(first.tags.iter().any(|t| t == "CHA-4.C"), "{:?}", first.tags);
+    for text in ["CHA-4.C", "cha-4.c", "acceleration t = 2"] {
+        let hits = crate::search::search_bank(&lib, &secrets, &query(text, "fts")).unwrap();
+        assert!(
+            hits.iter().any(|h| h.question.id == first.id),
+            "keyword query {text:?} missed the item"
+        );
+    }
+}
+
+// ---------- sqlite-vec semantic search ----------
+
+#[test]
+fn semantic_search_keeps_filtered_candidates_outside_global_top_k() {
+    let (_dir, lib, secrets) = open_temp_lib();
+    let import_id = lib.create_import("seed", "pdf").unwrap();
+    for n in 0..20 {
+        insert_approved(
+            &lib,
+            "CALC_AB",
+            &format!("acceleration of the particle velocity graph item {n}"),
+            import_id,
+        );
+    }
+    let stats = insert_approved(&lib, "STATS", "sampling distribution of the sample mean", import_id);
+    crate::embed::embed_approved(&lib, &secrets).unwrap();
+
+    let mut q = query("acceleration of the particle", "vector");
+    q.subject_id = Some(lib.subject_id_for_code("STATS").unwrap());
+    let hits = crate::search::search_bank(&lib, &secrets, &q).unwrap();
+    assert_eq!(
+        hits.iter().map(|h| h.question.id).collect::<Vec<_>>(),
+        vec![stats],
+        "the only Statistics item must come back from a filtered semantic search"
+    );
+}
+
+#[test]
+fn similar_questions_can_return_every_other_item() {
+    let (_dir, lib, secrets) = open_temp_lib();
+    let import_id = lib.create_import("seed", "pdf").unwrap();
+    let ids: Vec<i64> = (0..4)
+        .map(|n| insert_approved(&lib, "CALC_AB", &format!("limit of a rational function {n}"), import_id))
+        .collect();
+    crate::embed::embed_approved(&lib, &secrets).unwrap();
+    let similar = crate::search::similar_questions(&lib, &secrets, ids[0], 12).unwrap();
+    assert_eq!(similar.len(), 3);
+    assert!(similar.iter().all(|h| h.question.id != ids[0]));
+}
+
+// ---------- embeddings ----------
+
+#[test]
+fn embedding_dimensions_and_key_rules() {
+    use crate::adapters::embed::{default_endpoint_for, dimensions_for, requires_key};
+    assert_eq!(dimensions_for("text-embedding-3-small"), 1536);
+    assert_eq!(dimensions_for("bge-m3"), 1024);
+    assert_eq!(dimensions_for("nomic-embed-text"), 768);
+    assert_eq!(dimensions_for("some-unknown-model"), 384);
+    assert_eq!(default_endpoint_for("bge-m3"), "http://127.0.0.1:11434");
+    assert_eq!(default_endpoint_for("text-embedding-3-small"), "https://api.openai.com");
+    assert!(!requires_key("text-embedding-3-small", "http://localhost:8080"));
+    assert!(!requires_key("nomic-embed-text", "http://127.0.0.1:11434"));
+    assert!(requires_key("text-embedding-3-small", "https://api.openai.com"));
+    assert!(!requires_key("mock-embed", "https://api.openai.com"));
+}
+
+#[test]
+fn live_remote_embedder_without_key_fails_before_any_request() {
+    use crate::adapters::embed::LiveEmbedder;
+    use crate::adapters::EmbeddingProvider;
+    let mut server = mockito::Server::new();
+    let never = server.mock("POST", "/v1/embeddings").expect(0).create();
+    let embedder = LiveEmbedder {
+        endpoint: server.url(),
+        model: "text-embedding-3-small".into(),
+        api_key: "  ".into(),
+        dimensions: 1536,
+        requires_key: true,
+    };
+    let err = embedder.embed(&["x".into()]).unwrap_err().to_string();
+    assert!(err.contains("embedding API key"), "{err}");
+    assert!(embedder.embed(&[]).unwrap().is_empty());
+    never.assert();
+}
+
+#[test]
+fn local_embedder_sends_no_authorization_header() {
+    use crate::adapters::embed::LiveEmbedder;
+    use crate::adapters::EmbeddingProvider;
+    let mut server = mockito::Server::new();
+    let mock = server
+        .mock("POST", "/v1/embeddings")
+        .match_header("authorization", mockito::Matcher::Missing)
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"data":[{"index":0,"embedding":[3.0,4.0]}]}"#)
+        .create();
+    let embedder = LiveEmbedder {
+        endpoint: format!("{}/v1/", server.url()),
+        model: "nomic-embed-text".into(),
+        api_key: String::new(),
+        dimensions: 2,
+        requires_key: false,
+    };
+    let v = embedder.embed(&["x".into()]).unwrap();
+    assert!((v[0][0] - 0.6).abs() < 1e-6 && (v[0][1] - 0.8).abs() < 1e-6);
+    mock.assert();
+}
+
+#[test]
+fn malformed_embedding_payloads_are_rejected() {
+    use crate::adapters::embed::parse_embeddings_response;
+    use serde_json::json;
+    let cases = [
+        json!({}),
+        json!({"data": "nope"}),
+        json!({"data": []}),
+        json!({"data": [{"index": 5, "embedding": [1.0, 0.0]}]}),
+        json!({"data": [{"index": 0}]}),
+        json!({"data": [{"index": 0, "embedding": [1.0, 0.0, 0.0]}]}),
+    ];
+    for case in cases {
+        assert!(parse_embeddings_response(&case, 1, 2).is_err(), "{case}");
+    }
+    let dup = json!({"data": [
+        {"index": 0, "embedding": [1.0, 0.0]},
+        {"index": 0, "embedding": [0.0, 1.0]}
+    ]});
+    assert!(parse_embeddings_response(&dup, 2, 2).is_err(), "duplicate index leaves a gap");
+    let reordered = json!({"data": [
+        {"index": 1, "embedding": [0.0, 2.0]},
+        {"index": 0, "embedding": [2.0, 0.0]}
+    ]});
+    let parsed = parse_embeddings_response(&reordered, 2, 2).unwrap();
+    assert_eq!(parsed[0], vec![1.0, 0.0]);
+    assert_eq!(parsed[1], vec![0.0, 1.0]);
+}
+
+#[test]
+fn mock_mode_ignores_live_embedding_model_and_missing_key() {
+    let (_dir, lib, secrets) = open_temp_lib();
+    lib.put_setting("embedding_model", "text-embedding-3-small").unwrap();
+    assert!(secrets.get_secret(embedding_account()).unwrap().is_none());
+    let embedder = crate::embed::build_embedder(&lib, &secrets).unwrap();
+    assert_eq!(embedder.model_name(), "mock-embed");
+    let v = embedder.embed(&["acceleration".into()]).unwrap();
+    assert_eq!(v[0].len(), embedder.dimensions());
+}
+
+// ---------- schema and settings ----------
+
+#[test]
+fn reopening_a_library_is_idempotent() {
+    let dir = tempdir().unwrap();
+    {
+        let lib = Library::open(dir.path()).unwrap();
+        lib.put_setting("search_mode", "fts").unwrap();
+    }
+    let lib = Library::open(dir.path()).unwrap();
+    let lib2 = Library::open(dir.path());
+    assert!(lib2.is_ok());
+    let migrations: i64 = lib
+        .conn
+        .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+        .unwrap();
+    let max: i64 = lib
+        .conn
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(migrations, max, "each migration should be recorded exactly once");
+    assert_eq!(lib.subjects().unwrap().len(), 10);
+    assert_eq!(lib.get_setting("search_mode").unwrap().as_deref(), Some("fts"));
+    let names: Vec<String> = lib.embedding_models().unwrap().into_iter().map(|m| m.name).collect();
+    let mut unique = names.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(names.len(), unique.len(), "embedding model catalog duplicated: {names:?}");
+}
+
+#[test]
+fn settings_without_keychain_entries_report_no_saved_keys() {
+    let (_dir, lib, secrets) = open_temp_lib();
+    let settings = crate::settings::load_settings(&lib, &secrets).unwrap();
+    assert!(!settings.mineru_key_saved && !settings.llm_key_saved && !settings.embedding_key_saved);
+    assert_eq!(settings.adapter_mode, "mock");
+    let mut next = settings.clone();
+    next.tectonic_timeout_sec = 99_999;
+    next.compile_engine = "lualatex".into();
+    next.default_template = "weird".into();
+    crate::settings::save_public_settings(&lib, &next).unwrap();
+    let saved = crate::settings::load_settings(&lib, &secrets).unwrap();
+    assert_eq!(saved.tectonic_timeout_sec, 600);
+    assert_eq!(saved.compile_engine, "auto");
+    assert_eq!(saved.default_template, "mixed");
+    assert!(lib.secrets_in_sqlite().unwrap().is_empty());
+}
+
+#[test]
+fn live_mode_without_keys_fails_with_a_settings_hint() {
+    let (dir, lib, secrets) = open_temp_lib();
+    lib.put_setting("adapter_mode", "live").unwrap();
+    let source = dir.path().join("x.pdf");
+    fs::write(&source, b"%PDF").unwrap();
+    let ctx = IngestContext {
+        lib: &lib,
+        secrets: &secrets,
+    };
+    let err = run_import(&ctx, &source, |_| {}).unwrap_err().to_string();
+    assert!(err.contains("Settings"), "{err}");
+}
+
+// ---------- composer ----------
+
+#[test]
+fn live_composer_drops_ids_that_were_not_candidates() {
+    let (dir, lib, secrets) = open_temp_lib();
+    let import_id = mock_import(&lib, &secrets, dir.path());
+    let items = lib.review_items_for_import(import_id).unwrap();
+    for item in &items {
+        let _ = approve_question(&lib, &secrets, item.question.id);
+    }
+    let approved = lib.approved_question_ids().unwrap();
+    let draft = items
+        .iter()
+        .map(|i| i.question.id)
+        .find(|id| !approved.contains(id))
+        .expect("the fixture keeps one item with a missing image in review");
+    let good = *approved.iter().min().unwrap();
+
+    let mut server = mockito::Server::new();
+    let content = serde_json::json!({
+        "items": [
+            {"question_id": 999_999, "reason": "made up"},
+            {"question_id": draft, "reason": "not approved"},
+            {"question_id": good, "reason": "real"}
+        ],
+        "coverage_notes": []
+    })
+    .to_string();
+    let body = serde_json::json!({"choices": [{"message": {"content": content}}]}).to_string();
+    let llm = server
+        .mock("POST", "/v1/chat/completions")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(body)
+        .create();
+    lib.put_setting("adapter_mode", "live").unwrap();
+    lib.put_setting("llm_endpoint", &server.url()).unwrap();
+    secrets.set_secret(llm_account(), "test-only").unwrap();
+
+    let exam = crate::compose::compose_exam(
+        &lib,
+        &secrets,
+        &ComposeRequest {
+            request_text: Some("AP Calculus BC unit 3, 1 MCQ".into()),
+            blueprint: None,
+        },
+    )
+    .unwrap();
+    llm.assert();
+    let ids: Vec<i64> = exam.items.iter().map(|i| i.question_id).collect();
+    assert!(ids.contains(&good), "{ids:?}");
+    assert!(!ids.contains(&draft), "an unapproved item reached the exam: {ids:?}");
+    assert!(!ids.contains(&999_999));
+}
+
+#[test]
+fn live_composer_with_html_body_reports_an_error() {
+    let (dir, lib, secrets) = open_temp_lib();
+    let import_id = mock_import(&lib, &secrets, dir.path());
+    for item in lib.review_items_for_import(import_id).unwrap() {
+        let _ = approve_question(&lib, &secrets, item.question.id);
+    }
+    let mut server = mockito::Server::new();
+    server
+        .mock("POST", "/v1/chat/completions")
+        .with_status(200)
+        .with_header("content-type", "text/html")
+        .with_body("<html><body>gateway</body></html>")
+        .create();
+    lib.put_setting("adapter_mode", "live").unwrap();
+    lib.put_setting("llm_endpoint", &server.url()).unwrap();
+    secrets.set_secret(llm_account(), "test-only").unwrap();
+    let result = crate::compose::compose_exam(
+        &lib,
+        &secrets,
+        &ComposeRequest {
+            request_text: Some("AP Calculus BC 1 MCQ".into()),
+            blueprint: None,
+        },
+    );
+    assert!(result.is_err());
+    assert!(
+        lib.list_exams().unwrap().is_empty(),
+        "a failed compose must not leave an empty draft in Exam History"
+    );
+}
+
+#[test]
+fn mock_select_keeps_stimulus_groups_whole() {
+    use crate::adapters::composer::mock_select;
+    use crate::adapters::CandidateCard;
+    let card = |id: i64, kind: &str, group: Option<i64>| CandidateCard {
+        question_id: id,
+        kind: kind.into(),
+        unit: Some("3".into()),
+        difficulty: Some(3),
+        source_year: None,
+        has_figure: group.is_some(),
+        stimulus_group_id: group,
+        stem: String::new(),
+    };
+    let bp = crate::models::ExamBlueprint {
+        title: "t".into(),
+        subject_code: "CALC_BC".into(),
+        units: vec!["3".into()],
+        mcq_count: 1,
+        frq_count: 0,
+        difficulty: None,
+        time_limit_minutes: None,
+        must_include_figures: false,
+        exclude_recent: false,
+        recent_year_cutoff: 2024,
+        request_text: None,
+    };
+    let picked = mock_select(
+        &bp,
+        &[card(1, "mcq", Some(7)), card(2, "mcq", Some(7)), card(3, "mcq", None)],
+    )
+    .unwrap();
+    let ids: Vec<i64> = picked.items.iter().map(|i| i.question_id).collect();
+    if ids.contains(&1) || ids.contains(&2) {
+        assert!(ids.contains(&1) && ids.contains(&2), "{ids:?}");
+    }
+    assert!(mock_select(&bp, &[]).is_err());
+}
+
+// ---------- LaTeX ----------
+
+#[test]
+fn latex_escapes_text_and_keeps_math() {
+    let (_dir, lib, _secrets) = open_temp_lib();
+    let exam_id = lib
+        .create_exam("Rates & Ratios #1", None, "mixed", None, None, None)
+        .unwrap();
+    let exam = lib.load_exam(exam_id).unwrap();
+    let out = crate::latex::markdown_to_latex(
+        "Cost is 50% of a_b & c #2 {x} ~ ^ \\ and $x_1^2 + \\{y\\}$ then $$\\int_0^1 f$$",
+        &exam,
+    );
+    assert!(out.contains("50\\%"));
+    assert!(out.contains("a\\_b \\& c \\#2 \\{x\\} \\textasciitilde{} \\textasciicircum{} \\textbackslash{}"));
+    assert!(out.contains("$x_1^2 + \\{y\\}$"), "{out}");
+    assert!(out.contains("$$\\int_0^1 f$$"), "{out}");
+    assert_eq!(crate::latex::markdown_to_latex("", &exam), "");
+    assert_eq!(crate::latex::markdown_to_latex("a\n\nb\nc", &exam), "a\\par b c");
+    let missing = crate::latex::markdown_to_latex("![x](apforge://image/424242)", &exam);
+    assert!(!missing.contains("includegraphics"));
+}
+
+#[test]
+fn compile_rejects_an_empty_exam() {
+    let (_dir, lib, secrets) = open_temp_lib();
+    let exam_id = lib.create_exam("Empty", None, "mixed", None, None, None).unwrap();
+    let err = crate::compile::compile_exam(&lib, &secrets, exam_id).unwrap_err().to_string();
+    assert!(err.contains("Add questions"), "{err}");
+    let qa = crate::qa::run_qa(&lib, &lib.load_exam(exam_id).unwrap()).unwrap();
+    assert!(!qa.ok);
+}
+
+#[test]
+fn engine_timeout_drains_large_output() {
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.arg("-c")
+        .arg("i=0; while [ $i -lt 4000 ]; do echo 'note: downloading a large Tectonic bundle file entry'; echo 'warning: stderr noise line for the pipe' 1>&2; i=$((i+1)); done");
+    let start = std::time::Instant::now();
+    let output = crate::compile::run_with_timeout(cmd, std::time::Duration::from_secs(20))
+        .expect("a chatty engine that exits on its own must not be reported as a timeout");
+    assert!(output.status.success());
+    assert!(output.stdout.len() > 150_000);
+    assert!(output.stderr.len() > 100_000);
+    assert!(start.elapsed() < std::time::Duration::from_secs(15));
+
+    let mut slow = std::process::Command::new("/bin/sleep");
+    slow.arg("30");
+    let err = crate::compile::run_with_timeout(slow, std::time::Duration::from_secs(1)).unwrap_err();
+    assert!(err.contains("timed out"), "{err}");
+}
