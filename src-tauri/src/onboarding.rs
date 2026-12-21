@@ -101,18 +101,22 @@ pub fn check_connectivity(lib: &Library, secrets: &dyn SecretStore) -> AppResult
         return Ok(state);
     }
 
-    let endpoint = settings.llm_endpoint.trim_end_matches('/').to_string();
+    let endpoint = match crate::http::require_endpoint(&settings.llm_endpoint, "LLM") {
+        Ok(endpoint) => endpoint,
+        Err(err) => {
+            state.connectivity = "failed".into();
+            state.connectivity_detail = err.to_string();
+            return Ok(state);
+        }
+    };
     let url = format!("{endpoint}/v1/models");
-    match reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .build()
-        .and_then(|client| {
-            let mut req = client.get(&url);
-            if let Ok(Some(key)) = secrets.get_secret(llm_account()) {
-                req = req.bearer_auth(key);
-            }
-            req.send()
-        }) {
+    match crate::http::blocking_client(std::time::Duration::from_secs(8)).and_then(|client| {
+        let mut req = client.get(&url);
+        if let Ok(Some(key)) = secrets.get_secret(llm_account()) {
+            req = req.bearer_auth(key);
+        }
+        req.send().map_err(Into::into)
+    }) {
         Ok(response) if response.status().is_success() || response.status().as_u16() == 401 => {
             state.connectivity = "ok".into();
             state.connectivity_detail = if response.status().as_u16() == 401 {
@@ -122,16 +126,22 @@ pub fn check_connectivity(lib: &Library, secrets: &dyn SecretStore) -> AppResult
             };
         }
         Ok(response) => {
+            let status = response.status();
+            let excerpt = response
+                .bytes()
+                .map(|bytes| crate::http::excerpt(&bytes))
+                .unwrap_or_else(|_| "(unreadable body)".into());
             state.connectivity = "failed".into();
             state.connectivity_detail = format!(
-                "The LLM endpoint returned {}. Check the endpoint in Settings, or continue in mock mode.",
-                response.status()
+                "The LLM endpoint returned HTTP {}: {excerpt}. Check the endpoint in Settings, or continue in mock mode.",
+                status.as_u16()
             );
         }
-        Err(_) => {
+        Err(err) => {
             state.connectivity = "failed".into();
-            state.connectivity_detail =
-                "Could not reach the LLM endpoint. Continue in mock mode, or check the network and keys.".into();
+            state.connectivity_detail = format!(
+                "Could not reach the LLM endpoint. {err} Continue in mock mode, or check the network and keys."
+            );
         }
     }
     Ok(state)

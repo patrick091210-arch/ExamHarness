@@ -1,7 +1,7 @@
 use super::{CandidateCard, ExamComposer, SelectionItem, SelectionResult};
 use crate::error::{AppError, AppResult};
+use crate::http::{blocking_client, read_json, require_endpoint};
 use crate::models::ExamBlueprint;
-use reqwest::blocking::Client;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::time::Duration;
@@ -39,10 +39,9 @@ impl ExamComposer for LiveComposer {
                 "Add an LLM API key in Settings › Accounts, or switch to Mock mode.",
             ));
         }
-        let client = Client::builder()
-            .timeout(Duration::from_secs(120))
-            .build()?;
-        let url = format!("{}/v1/chat/completions", self.endpoint.trim_end_matches('/'));
+        let endpoint = require_endpoint(&self.endpoint, "LLM")?;
+        let client = blocking_client(Duration::from_secs(120))?;
+        let url = format!("{endpoint}/v1/chat/completions");
         let body = json!({
             "model": self.model,
             "response_format": {
@@ -83,13 +82,13 @@ impl ExamComposer for LiveComposer {
                 }
             ]
         });
-        let response: Value = client
-            .post(url)
-            .bearer_auth(&self.api_key)
-            .json(&body)
-            .send()?
-            .error_for_status()?
-            .json()?;
+        let response: Value = read_json(
+            client
+                .post(url)
+                .bearer_auth(&self.api_key)
+                .json(&body)
+                .send()?,
+        )?;
         let content = response["choices"][0]["message"]["content"]
             .as_str()
             .ok_or_else(|| AppError::msg("The LLM returned no exam selection."))?;
@@ -102,10 +101,9 @@ impl ExamComposer for LiveComposer {
         if self.api_key.trim().is_empty() {
             return Ok(mock_repair(source));
         }
-        let client = Client::builder()
-            .timeout(Duration::from_secs(120))
-            .build()?;
-        let url = format!("{}/v1/chat/completions", self.endpoint.trim_end_matches('/'));
+        let endpoint = require_endpoint(&self.endpoint, "LLM")?;
+        let client = blocking_client(Duration::from_secs(120))?;
+        let url = format!("{endpoint}/v1/chat/completions");
         let body = json!({
             "model": self.model,
             "messages": [
@@ -119,13 +117,13 @@ impl ExamComposer for LiveComposer {
                 }
             ]
         });
-        let response: Value = client
-            .post(url)
-            .bearer_auth(&self.api_key)
-            .json(&body)
-            .send()?
-            .error_for_status()?
-            .json()?;
+        let response: Value = read_json(
+            client
+                .post(url)
+                .bearer_auth(&self.api_key)
+                .json(&body)
+                .send()?,
+        )?;
         let content = response["choices"][0]["message"]["content"]
             .as_str()
             .ok_or_else(|| AppError::msg("The LLM returned no repaired LaTeX."))?;

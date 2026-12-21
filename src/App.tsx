@@ -666,7 +666,12 @@ function SettingsWindow() {
   }, []);
 
   async function persist(next: AppSettings) {
-    setSettings(await saveSettings(next));
+    setError(null);
+    try {
+      setSettings(await saveSettings(next));
+    } catch (err) {
+      setError(String(err));
+    }
   }
 
   return (
@@ -713,6 +718,13 @@ function SettingsWindow() {
                 <option value="live">Live</option>
               </select>
             </label>
+            {settings.adapter_mode === "live" &&
+              !(settings.mineru_key_saved && settings.llm_key_saved) && (
+                <p className="status-error" role="alert">
+                  Live mode needs MinerU and LLM keys in Accounts. Import stays blocked until those
+                  keys are saved.
+                </p>
+              )}
           </>
         )}
         {settings && pane === "Library" && (

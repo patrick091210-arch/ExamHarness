@@ -53,17 +53,36 @@ pub fn load_settings(lib: &Library, secrets: &dyn SecretStore) -> AppResult<AppS
 }
 
 pub fn save_public_settings(lib: &Library, settings: &AppSettings) -> AppResult<()> {
-    lib.put_setting("adapter_mode", &settings.adapter_mode)?;
+    let adapter_mode = match settings.adapter_mode.as_str() {
+        "live" | "mock" => settings.adapter_mode.as_str(),
+        _ => "mock",
+    };
+    lib.put_setting("adapter_mode", adapter_mode)?;
     lib.put_setting("mineru_mode", &settings.mineru_mode)?;
-    lib.put_setting("mineru_endpoint", &settings.mineru_endpoint)?;
-    lib.put_setting("llm_endpoint", &settings.llm_endpoint)?;
+    if settings.mineru_endpoint.trim().is_empty() {
+        return Err(crate::error::AppError::msg(
+            "Set the MinerU endpoint in Settings › Accounts, or switch to Mock mode.",
+        ));
+    }
+    if settings.llm_endpoint.trim().is_empty() {
+        return Err(crate::error::AppError::msg(
+            "Set the LLM endpoint in Settings › Accounts, or switch to Mock mode.",
+        ));
+    }
+    if settings.embedding_endpoint.trim().is_empty() {
+        return Err(crate::error::AppError::msg(
+            "Set the embedding endpoint in Settings › Search, or switch to Mock mode.",
+        ));
+    }
+    lib.put_setting("mineru_endpoint", settings.mineru_endpoint.trim())?;
+    lib.put_setting("llm_endpoint", settings.llm_endpoint.trim())?;
     lib.put_setting("llm_model", &settings.llm_model)?;
     if let Some(id) = settings.default_subject_id {
         lib.put_setting("default_subject_id", &id.to_string())?;
     }
     lib.put_setting("search_mode", &settings.search_mode)?;
     lib.put_setting("embedding_model", &settings.embedding_model)?;
-    lib.put_setting("embedding_endpoint", &settings.embedding_endpoint)?;
+    lib.put_setting("embedding_endpoint", settings.embedding_endpoint.trim())?;
     let engine = match settings.compile_engine.as_str() {
         "tectonic" | "xelatex" | "pdflatex" | "auto" => settings.compile_engine.as_str(),
         _ => "auto",
