@@ -1,0 +1,115 @@
+pub mod errors;
+pub mod event;
+pub mod runtime;
+
+pub use event::*;
+pub use runtime::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::AppError;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    fn registry() -> (Arc<TaskRegistry>, Arc<VecSink>) {
+        let sink = Arc::new(VecSink::default());
+        (Arc::new(TaskRegistry::new(sink.clone())), sink)
+    }
+
+    #[test]
+    fn progress_never_goes_backwards_and_seq_increases() {
+        let (reg, sink) = registry();
+        let token = reg.register("t1");
+        let mut ctx = TaskContext::new("t1".into(), TaskType::ImportParse, 6, token, reg.clone());
+        ctx.begin_stage(0, "upload", "上传文件", 0.0, 10.0, "开始上传");
+        ctx.progress_items(5, 10, "MB", "一半");
+        ctx.progress_items(2, 10, "MB", "回退应被夹住");
+        let events = sink.events.lock().unwrap().clone();
+        assert!(events.windows(2).all(|w| w[1].seq > w[0].seq));
+        assert!(events.windows(2).all(|w| w[1].progress_pct + 0.001 >= w[0].progress_pct));
+    }
+
+    #[test]
+    fn cancel_token_stops_at_checkpoint() {
+        let (reg, _sink) = registry();
+        let token = reg.register("t2");
+        let ctx = TaskContext::new("t2".into(), TaskType::ImportParse, 6, token, reg.clone());
+        assert!(ctx.checkpoint().is_ok());
+        reg.cancel("t2");
+        assert!(matches!(ctx.checkpoint(), Err(AppError::Cancelled)));
+    }
+
+    #[test]
+    fn cleanup_guard_removes_tracked_files_unless_disarmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("partial");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("a.txt"), b"x").unwrap();
+        {
+            let mut guard = CleanupGuard::new();
+            guard.track(path.clone());
+        }
+        assert!(!path.exists());
+
+        let kept = dir.path().join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        {
+            let mut guard = CleanupGuard::new();
+            guard.track(kept.clone());
+            guard.disarm();
+        }
+        assert!(kept.exists());
+    }
+
+    #[test]
+    fn failed_task_emits_recoverable_error_and_cleans_up() {
+        let (reg, sink) = registry();
+        let token = reg.register("t3");
+        let mut ctx = TaskContext::new("t3".into(), TaskType::ImportParse, 6, token, reg);
+        let dir = tempfile::tempdir().unwrap();
+        let partial = dir.path().join("p");
+        std::fs::create_dir_all(&partial).unwrap();
+        ctx.cleanup.track(partial.clone());
+        ctx.begin_stage(1, "recognize", "识别页面文字与图表", 10.0, 40.0, "识别中");
+        ctx.fail(
+            &AppError::msg("Add a MinerU API key in Settings › Accounts, or switch to Mock mode."),
+            None,
+        );
+        let last = sink.events.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(last.status, TaskStatus::Failed);
+        assert_eq!(last.recoverable_error.unwrap().code, "mineru.key_missing");
+        assert!(!partial.exists());
+    }
+
+    #[test]
+    fn list_tasks_returns_latest_snapshot() {
+        let (reg, _sink) = registry();
+        let token = reg.register("t4");
+        let mut ctx = TaskContext::new("t4".into(), TaskType::IndexEmbed, 3, token, reg.clone());
+        ctx.begin_stage(0, "prepare", "检查需要更新的题目", 0.0, 10.0, "检查 4 道题");
+        let snaps = reg.list();
+        assert_eq!(snaps.len(), 1);
+        assert_eq!(snaps[0].latest.stage_id, "prepare");
+    }
+
+    #[test]
+    fn classify_detects_lm_studio_port() {
+        let err = AppError::msg("error sending request for url (http://127.0.0.1:1234/v1/models): connection refused");
+        let rec = errors::classify(&err, None);
+        assert!(rec.friendly_message.contains("LM Studio"));
+        assert_eq!(rec.suggested_action.id, "recheck");
+    }
+
+    #[test]
+    fn cancellable_sleep_returns_quickly_after_cancel() {
+        let (reg, _sink) = registry();
+        let token = reg.register("t5");
+        let ctx = TaskContext::new("t5".into(), TaskType::ImportParse, 6, token, reg.clone());
+        reg.cancel("t5");
+        let start = std::time::Instant::now();
+        let err = ctx.sleep_cancellable(Duration::from_secs(5));
+        assert!(matches!(err, Err(AppError::Cancelled)));
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+}

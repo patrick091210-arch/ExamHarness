@@ -14,6 +14,8 @@ pub enum AppError {
     Zip(#[from] zip::result::ZipError),
     #[error("{}", format_http_error(.0))]
     Http(#[from] reqwest::Error),
+    #[error("The task was cancelled.")]
+    Cancelled,
     #[error(transparent)]
     Image(#[from] image::ImageError),
 }

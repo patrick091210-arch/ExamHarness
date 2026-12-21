@@ -23,6 +23,8 @@ use tauri::{AppHandle, Emitter, Manager};
 pub struct AppState {
     pub lib: Mutex<Library>,
     pub secrets: OsKeychain,
+    pub tasks: std::sync::Arc<crate::tasks::TaskRegistry>,
+    pub library_root: PathBuf,
 }
 
 impl AppState {
@@ -30,11 +32,17 @@ impl AppState {
         let root = std::env::var("APFORGE_LIBRARY")
             .map(PathBuf::from)
             .unwrap_or_else(|_| default_library_root());
-        let lib = Library::open(root).map_err(|e| e.to_string())?;
+        let lib = Library::open(&root).map_err(|e| e.to_string())?;
         init_default_library(&lib).map_err(|e| e.to_string())?;
+        // The sink is replaced with a Tauri emitter once the app handle exists.
+        let tasks = std::sync::Arc::new(crate::tasks::TaskRegistry::new(std::sync::Arc::new(
+            crate::tasks::VecSink::default(),
+        )));
         Ok(Self {
             lib: Mutex::new(lib),
             secrets: OsKeychain,
+            tasks,
+            library_root: root,
         })
     }
 }
@@ -535,4 +543,14 @@ pub async fn check_api_connectivity(app: AppHandle) -> Result<OnboardingState, S
 #[tauri::command]
 pub fn engine_availability() -> crate::compile::EngineAvailability {
     read_engines()
+}
+
+#[tauri::command]
+pub fn list_tasks(app: AppHandle) -> Vec<crate::tasks::TaskSnapshot> {
+    app.state::<AppState>().tasks.list()
+}
+
+#[tauri::command]
+pub fn cancel_task(app: AppHandle, task_id: String) -> bool {
+    app.state::<AppState>().tasks.cancel(&task_id)
 }
