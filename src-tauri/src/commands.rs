@@ -223,6 +223,59 @@ pub async fn approve_review_question(app: AppHandle, question_id: i64) -> Result
 }
 
 #[tauri::command]
+pub async fn approve_clean_questions(app: AppHandle, import_id: i64) -> Result<usize, String> {
+    spawn_cmd(app, move |state| {
+        let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
+        let items = lib.review_items_for_import(import_id).map_err(|e| e.to_string())?;
+        let mut approved = 0usize;
+        for item in items {
+            let q = &item.question;
+            if q.status != "needs_review" {
+                continue;
+            }
+            let clean = q.flags.is_empty()
+                && !q.images.iter().any(|image| image.missing || image.low_resolution);
+            if !clean {
+                continue;
+            }
+            if approve_question(&lib, &state.secrets, q.id).is_ok() {
+                approved += 1;
+            }
+        }
+        Ok(approved)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn import_source_data_url(app: AppHandle, import_id: i64) -> Result<Option<String>, String> {
+    spawn_cmd(app, move |state| {
+        with_lib(state, |lib| {
+            let dir = lib.root.join("imports").join(import_id.to_string());
+            let Some(path) = std::fs::read_dir(&dir).ok().and_then(|entries| {
+                entries.flatten().map(|e| e.path()).find(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.starts_with("original."))
+                        .unwrap_or(false)
+                })
+            }) else {
+                return Ok(None);
+            };
+            let bytes = std::fs::read(&path).map_err(|e| crate::error::AppError::msg(e.to_string()))?;
+            if !bytes.starts_with(b"%PDF") {
+                return Ok(None);
+            }
+            Ok(Some(format!(
+                "data:application/pdf;base64,{}",
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
+            )))
+        })
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn list_approved(app: AppHandle) -> Result<Vec<QuestionRecord>, String> {
     spawn_cmd(app, |state| {
         with_lib(state, |lib| {
@@ -564,7 +617,7 @@ pub fn cancel_task(app: AppHandle, task_id: String) -> bool {
 }
 
 #[tauri::command]
-pub fn start_import(app: AppHandle, path: String) -> Result<crate::tasks::TaskHandle, String> {
+pub fn start_import(app: AppHandle, path: String, force: Option<bool>) -> Result<crate::tasks::TaskHandle, String> {
     let state = app.state::<AppState>();
     // D5: one import at a time. A second request is rejected rather than queued
     // silently; the UI shows the running import.
@@ -583,12 +636,13 @@ pub fn start_import(app: AppHandle, path: String) -> Result<crate::tasks::TaskHa
         std::sync::Arc::new(crate::keychain::OsKeychain);
     let task_id_clone = task_id.clone();
     std::thread::spawn(move || {
-        crate::tasks::import_task::run_import_task(
+        crate::tasks::import_task::run_import_task_with(
             root,
             secrets,
             PathBuf::from(path),
             registry,
             task_id_clone,
+            force.unwrap_or(false),
         );
     });
     Ok(crate::tasks::TaskHandle {

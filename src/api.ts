@@ -75,8 +75,19 @@ export async function startExport(examId: number, destDir: string | null): Promi
   return invoke("start_export", { examId, destDir });
 }
 
-export async function startImport(path: string): Promise<{ taskId: string; taskType: string }> {
-  return invoke("start_import", { path });
+export async function startImport(
+  path: string,
+  force = false,
+): Promise<{ taskId: string; taskType: string }> {
+  return invoke("start_import", { path, force });
+}
+
+export async function approveCleanQuestions(importId: number): Promise<number> {
+  return invoke("approve_clean_questions", { importId });
+}
+
+export async function importSourceDataUrl(importId: number): Promise<string | null> {
+  return invoke("import_source_data_url", { importId });
 }
 
 /** Resolves when the task reaches a terminal status. Polls the snapshot; the

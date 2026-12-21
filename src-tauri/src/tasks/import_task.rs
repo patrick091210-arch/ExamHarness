@@ -51,6 +51,17 @@ pub fn run_import_task(
     registry: Arc<TaskRegistry>,
     task_id: String,
 ) {
+    run_import_task_with(root, secrets, source, registry, task_id, false);
+}
+
+pub fn run_import_task_with(
+    root: PathBuf,
+    secrets: Arc<dyn SecretStore>,
+    source: PathBuf,
+    registry: Arc<TaskRegistry>,
+    task_id: String,
+    force: bool,
+) {
     let cancel = registry
         .cancel_token(&task_id)
         .unwrap_or_else(|| registry.register(&task_id));
@@ -59,7 +70,7 @@ pub fn run_import_task(
 
     let result = (|| -> AppResult<TaskSummary> {
         let lib = open_task_library(&root)?;
-        run_stages(&lib, secrets.as_ref(), &source, &mut ctx, &mut import_id)
+        run_stages(&lib, secrets.as_ref(), &source, &mut ctx, &mut import_id, force)
     })();
 
     match result {
@@ -85,6 +96,7 @@ fn run_stages(
     source: &Path,
     ctx: &mut TaskContext,
     import_id_out: &mut Option<i64>,
+    force: bool,
 ) -> AppResult<TaskSummary> {
     ctx.checkpoint()?;
     if !source.exists() {
@@ -112,10 +124,12 @@ fn run_stages(
     ctx.progress_items(mb, mb, "MB", &format!("已读取 {source_name}"));
 
     let hash = file_sha256(source)?;
-    if let Some(existing) = find_import_by_hash(lib, &hash)? {
-        return Err(AppError::msg(format!(
-            "duplicate import {existing}"
-        )));
+    if !force {
+        if let Some(existing) = find_import_by_hash(lib, &hash)? {
+            return Err(AppError::msg(format!(
+                "duplicate import {existing}"
+            )));
+        }
     }
 
     let import_id = lib.create_import(&source_name, source_kind_for(source))?;
@@ -231,6 +245,9 @@ fn run_stages(
             let _ = std::fs::remove_dir_all(&final_dir);
         }
         std::fs::rename(&partial, &final_dir)?;
+    }
+    if let Some(ext) = source.extension().and_then(|e| e.to_str()) {
+        let _ = std::fs::copy(source, final_dir.join(format!("original.{ext}")));
     }
     ctx.cleanup.disarm();
 

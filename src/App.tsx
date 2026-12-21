@@ -11,8 +11,6 @@ import {
   saveUiState,
   startImport,
   waitForTask,
-  previewDeleteImport,
-  deleteImport,
   restoreDeleted,
   previewDeleteQuestion,
   deleteQuestion,
@@ -20,7 +18,6 @@ import {
   onImportProgress,
   onMenu,
   pickImportFile,
-  saveQuestion,
 } from "./api";
 import { TaskCapsule } from "./tasks/TaskCapsule";
 import { TaskGallery } from "./tasks/TaskGallery";
@@ -29,20 +26,18 @@ import { useTasks } from "./tasks/useTasks";
 import { ExamHistory } from "./ExamHistory";
 import { ExamStudio } from "./ExamStudio";
 import { FirstLaunch } from "./FirstLaunch";
-import { KatexPreview } from "./KatexPreview";
 import { QuestionBank } from "./QuestionBank";
 import { SettingsWindow } from "./SettingsWindow";
+import { ImportReview } from "./ImportReview";
 import type {
   ExamRecord,
   ImportProgress,
   ImportQueue,
   OnboardingState,
-  QuestionEdit,
-  ReviewItem,
   Subject,
   Workspace,
 } from "./types";
-import { copy, glossary, kindLabel, statusLabel, subjectLabel } from "./copy/zh-Hans";
+import { copy, glossary } from "./copy/zh-Hans";
 
 const WORKSPACES: { id: Workspace; label: string; icon: string }[] = [
   { id: "import", label: glossary.importReview, icon: "tray" },
@@ -211,27 +206,49 @@ function PrimaryWindow() {
     onMenu((id) => menuHandler.current(id)).then((fn) => {
       stopMenu = fn;
     });
+    let stopDrop: (() => void) | undefined;
+    if (inTauri()) {
+      void import("@tauri-apps/api/webview").then(({ getCurrentWebview }) =>
+        getCurrentWebview().onDragDropEvent((event) => {
+          if (event.payload.type === "over") setDragging(true);
+          if (event.payload.type === "leave") setDragging(false);
+          if (event.payload.type === "drop") {
+            setDragging(false);
+            const path = event.payload.paths[0];
+            if (path) void beginImport(path);
+          }
+        }).then((fn) => {
+          stopDrop = fn;
+        }),
+      );
+    }
     return () => {
       stopProgress?.();
       stopMenu?.();
+      stopDrop?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function beginImport() {
+  const [dragging, setDragging] = useState(false);
+  const [duplicate, setDuplicate] = useState<{ path: string; importId: number } | null>(null);
+
+  async function beginImport(path?: string, force = false) {
     setError(null);
-    const path = await pickImportFile();
-    if (!path) return;
+    const chosen = path ?? (await pickImportFile());
+    if (!chosen) return;
     setBusy(true);
     try {
-      const handle = await startImport(path);
+      const handle = await startImport(chosen, force);
       setPanelOpen(true);
       await waitForTask(handle.taskId);
       await refresh();
       setWorkspace("import");
     } catch (err) {
-      setError(String(err));
-      // The failed import row is written before the error returns; show it.
+      const text = String(err);
+      const match = text.match(/duplicate import (\d+)/);
+      if (match) setDuplicate({ path: chosen, importId: Number(match[1]) });
+      else setError(text);
       await refresh().catch(() => undefined);
     } finally {
       setBusy(false);
@@ -431,6 +448,7 @@ function PrimaryWindow() {
             subjects={subjects}
             onSaved={refresh}
             onImport={() => void beginImport()}
+            dragging={dragging}
           />
         )}
         {workspace === "bank" && (
@@ -490,6 +508,40 @@ function PrimaryWindow() {
           }}
         />
       )}
+      {duplicate && (
+        <div className="wizard-backdrop" role="dialog" aria-modal="true" aria-labelledby="dup-title">
+          <div className="wizard">
+            <h1 id="dup-title">这份文件已经导入过</h1>
+            <p>同一份文件已经在题库里。可以打开那次导入，或仍然再导入一次。</p>
+            <div className="wizard-actions">
+              <button className="btn" type="button" onClick={() => setDuplicate(null)}>
+                取消
+              </button>
+              <button
+                className="btn"
+                type="button"
+                onClick={() => {
+                  setWorkspace("import");
+                  setDuplicate(null);
+                }}
+              >
+                打开那次导入
+              </button>
+              <button
+                className="btn-prominent"
+                type="button"
+                onClick={() => {
+                  const path = duplicate.path;
+                  setDuplicate(null);
+                  void beginImport(path, true);
+                }}
+              >
+                仍然导入
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {helpOpen && (
         <div className="wizard-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-title">
           <div className="wizard">
@@ -513,332 +565,4 @@ function PrimaryWindow() {
       )}
     </div>
   );
-}
-
-function ImportReview({
-  queue,
-  search,
-  selected,
-  selectedId,
-  onSelect,
-  inspector,
-  subjects,
-  onSaved,
-  onImport,
-}: {
-  queue: ImportQueue[];
-  search: string;
-  selected: ReviewItem | null;
-  selectedId: number | null;
-  onSelect: (id: number) => void;
-  inspector: boolean;
-  subjects: Subject[];
-  onSaved: () => Promise<void>;
-  onImport: () => void;
-}) {
-  const filtered = queue
-    .map((group) => ({
-      ...group,
-      items: group.items.filter((item) =>
-        `${group.import.source_name} ${item.question.stem_md}`.toLowerCase().includes(search.toLowerCase()),
-      ),
-    }))
-    .filter((group) => group.import.source_name.toLowerCase().includes(search.toLowerCase()) || group.items.length);
-
-  if (!queue.length) {
-    return (
-      <div className="empty">
-        <p>{copy.importEmpty}</p>
-        <button className="btn-prominent" onClick={onImport}>
-          {copy.chooseFile}
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div className={`import-layout ${inspector ? "" : "inspector-hidden"}`}>
-      <div className="pane" role="listbox" aria-label={copy.importQueue}>
-        {filtered.map((group) => (
-          <div key={group.import.id}>
-            <div className="queue-row muted">
-              {group.import.source_name}{" "}
-              <span className={statusClass(group.import.status)}>{statusLabel(group.import.status)}</span>
-              {group.import.error_text && (
-                <div className="status-error caption">{group.import.error_text}</div>
-              )}
-            </div>
-            <button
-              className="btn"
-              type="button"
-              onClick={() =>
-                void previewDeleteImport(group.import.id).then(async (preview) => {
-                  const names = preview.exams.map((exam) => exam.title).join("、");
-                  const message = names
-                    ? `这次导入的题目正在这些试卷里使用：${names}。仍要删除整次导入吗？`
-                    : "删除这次导入的全部题目？可以用 ⌘Z 撤销。";
-                  if (!window.confirm(message)) return;
-                  const undo = await deleteImport(group.import.id, preview.exams.length > 0);
-                  window.dispatchEvent(new CustomEvent("apforge-undo", { detail: undo }));
-                  await onSaved();
-                })
-              }
-            >
-              删除这次导入
-            </button>
-            {group.items.map((item, index) => (
-              <button
-                key={item.question.id}
-                className="queue-row"
-                aria-selected={selectedId === item.question.id}
-                onClick={() => onSelect(item.question.id)}
-                style={{ paddingLeft: 24 }}
-              >
-                {item.stimulus ? `${glossary.stimulusGroup} · ` : ""}
-                {kindLabel(item.question.kind)} {index + 1}{" "}
-                <span className={statusClass(item.question.status)}>{statusLabel(item.question.status)}</span>
-              </button>
-            ))}
-          </div>
-        ))}
-      </div>
-      <div className="review-split">
-        <section className="preview" aria-label={copy.preview}>
-          {selected ? (
-            <>
-              {selected.stimulus && (
-                <>
-                  <h2 style={{ fontSize: 15, marginTop: 0 }}>{selected.stimulus.title || copy.stimulus}</h2>
-                  <div style={{ marginBottom: 12 }}>
-                    <KatexPreview markdown={selected.stimulus.body_md} images={selected.stimulus.images} />
-                  </div>
-                </>
-              )}
-              <div>
-                <KatexPreview markdown={selected.question.stem_md} images={selected.question.images} />
-              </div>
-              {selected.question.choices.map((choice) => (
-                <div key={choice.key} className="choice-line">
-                  <strong>{choice.key}.</strong>{" "}
-                  <KatexPreview markdown={choice.text_md} images={selected.question.images} />
-                </div>
-              ))}
-            </>
-          ) : (
-            <p className="muted">{copy.selectQuestion}</p>
-          )}
-        </section>
-        <section className="editor" aria-label={copy.editor}>
-          {selected ? (
-            <QuestionEditor item={selected} subjects={subjects} onSaved={onSaved} />
-          ) : (
-            <p className="muted">{copy.editHint}</p>
-          )}
-        </section>
-      </div>
-      {inspector && selected && (
-        <aside className="pane inspector-pane" aria-label={copy.inspector}>
-          <div style={{ padding: 16 }}>
-            <h2 style={{ fontSize: 15, marginTop: 0 }}>{copy.item}</h2>
-            <p className={statusClass(selected.question.status)}>{statusLabel(selected.question.status)}</p>
-            <p className="muted">
-              {kindLabel(selected.question.kind)} · 第 {selected.question.unit || "—"} 单元 ·{" "}
-              {subjectLabel(selected.question.subject_code, selected.question.subject_code)}
-            </p>
-            {selected.stimulus && (
-              <p className="caption">{copy.stimulus}：{selected.stimulus.title || selected.stimulus.source_label}</p>
-            )}
-            {selected.question.flags.map((flag) => (
-              <p key={flag} className="flag status-review">
-                {flag}
-              </p>
-            ))}
-            {selected.question.images.map((image) => (
-              <p key={image.id} className="caption">
-                {image.missing ? copy.missingImage : image.low_resolution ? copy.lowResImage : copy.image} ·{" "}
-                {image.alt_text || image.rel_path}
-                {image.width && image.height ? ` · ${image.width}×${image.height}` : ""}
-              </p>
-            ))}
-            {!selected.question.images.length && !selected.question.flags.length && (
-              <p className="caption">{copy.noFigures}</p>
-            )}
-          </div>
-        </aside>
-      )}
-    </div>
-  );
-}
-
-function QuestionEditor({
-  item,
-  subjects,
-  onSaved,
-}: {
-  item: ReviewItem;
-  subjects: Subject[];
-  onSaved: () => Promise<void>;
-}) {
-  const [draft, setDraft] = useState<QuestionEdit>(toEdit(item));
-  const [message, setMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    setDraft(toEdit(item));
-    setMessage(null);
-  }, [item.question.id]);
-
-  async function save() {
-    setMessage(null);
-    try {
-      await saveQuestion(draft);
-      await onSaved();
-      setMessage(copy.saved);
-    } catch (err) {
-      setMessage(String(err));
-    }
-  }
-
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-    >
-      <div className="editor-actions">
-        <button className="btn" type="submit">
-          {copy.saveEdits}
-        </button>
-        {message && <span className="caption">{message}</span>}
-      </div>
-      <label className="field">
-        {copy.stem}
-        <textarea
-          value={draft.stem_md}
-          onChange={(e) => setDraft({ ...draft, stem_md: e.target.value })}
-        />
-      </label>
-      {draft.kind === "mcq" &&
-        draft.choices.map((choice, index) => (
-          <label className="field" key={choice.key}>
-            {copy.choice} {choice.key}
-            <textarea
-              value={choice.text_md}
-              onChange={(e) => {
-                const choices = draft.choices.slice();
-                choices[index] = { ...choice, text_md: e.target.value };
-                setDraft({ ...draft, choices });
-              }}
-            />
-          </label>
-        ))}
-      <label className="field">
-        {copy.answer}
-        <input
-          value={draft.answer_key ?? ""}
-          onChange={(e) => setDraft({ ...draft, answer_key: e.target.value })}
-        />
-      </label>
-      <label className="field">
-        {copy.scoringNotes}
-        <textarea
-          value={draft.scoring_notes_md ?? ""}
-          onChange={(e) => setDraft({ ...draft, scoring_notes_md: e.target.value })}
-        />
-      </label>
-      <label className="field">
-        {copy.subject}
-        <select
-          value={draft.subject_id}
-          onChange={(e) => setDraft({ ...draft, subject_id: Number(e.target.value) })}
-        >
-          {subjects.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="field">
-        {copy.kind}
-        <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
-          <option value="mcq">{glossary.mcq}</option>
-          <option value="frq">{glossary.frq}</option>
-        </select>
-      </label>
-      <label className="field">
-        {copy.unit}
-        <input value={draft.unit ?? ""} onChange={(e) => setDraft({ ...draft, unit: e.target.value })} />
-      </label>
-      <label className="field">
-        {copy.tags}
-        <input
-          value={draft.tags.join(", ")}
-          onChange={(e) =>
-            setDraft({
-              ...draft,
-              tags: e.target.value
-                .split(",")
-                .map((t) => t.trim())
-                .filter(Boolean),
-            })
-          }
-        />
-      </label>
-      <label className="field">
-        {copy.difficulty}
-        <input
-          type="number"
-          min={1}
-          max={5}
-          value={draft.difficulty ?? ""}
-          onChange={(e) =>
-            setDraft({ ...draft, difficulty: e.target.value ? Number(e.target.value) : null })
-          }
-        />
-      </label>
-      <label className="field">
-        {copy.sourceYear}
-        <input
-          type="number"
-          value={draft.source_year ?? ""}
-          onChange={(e) =>
-            setDraft({ ...draft, source_year: e.target.value ? Number(e.target.value) : null })
-          }
-        />
-      </label>
-      <label className="field">
-        {copy.altText}
-        <input
-          value={draft.alt_text ?? ""}
-          onChange={(e) => setDraft({ ...draft, alt_text: e.target.value })}
-        />
-      </label>
-    </form>
-  );
-}
-
-function toEdit(item: ReviewItem): QuestionEdit {
-  return {
-    id: item.question.id,
-    subject_id: item.question.subject_id,
-    kind: item.question.kind,
-    stem_md: item.question.stem_md,
-    choices: item.question.choices,
-    answer_key: item.question.answer_key,
-    scoring_notes_md: item.question.scoring_notes_md,
-    explanation_md: item.question.explanation_md,
-    unit: item.question.unit,
-    skill: item.question.skill,
-    difficulty: item.question.difficulty,
-    tags: item.question.tags.filter((tag) => tag !== "missing-image" && tag !== "low-resolution"),
-    source_year: item.question.source_year,
-    alt_text: item.question.images[0]?.alt_text ?? "",
-  };
-}
-
-function statusClass(status: string): string {
-  if (status === "failed") return "status-error";
-  if (status === "approved" || status === "done") return "status-ok";
-  return "status-review";
 }

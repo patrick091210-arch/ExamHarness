@@ -1004,6 +1004,12 @@ fn flags_for(q: &QuestionRecord) -> Vec<String> {
     if q.images.iter().any(|i| i.low_resolution) {
         flags.push("Low-resolution image".into());
     }
+    if q.answer_key.as_deref().unwrap_or("").trim().is_empty() {
+        flags.push("Missing answer".into());
+    }
+    if q.unit.as_deref().unwrap_or("").trim().is_empty() {
+        flags.push("Missing unit".into());
+    }
     flags
 }
 

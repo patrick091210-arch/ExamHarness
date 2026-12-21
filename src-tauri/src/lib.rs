@@ -97,6 +97,8 @@ pub fn run() {
             commands::list_tasks,
             commands::cancel_task,
             commands::start_import,
+            commands::approve_clean_questions,
+            commands::import_source_data_url,
             commands::start_compose,
             commands::start_export,
             commands::preview_delete_question,
