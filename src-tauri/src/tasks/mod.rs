@@ -178,6 +178,33 @@ mod tests {
     }
 
     #[test]
+    fn mock_service_check_is_green_without_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = crate::db::Library::open(dir.path()).unwrap();
+        crate::onboarding::init_default_library(&lib).unwrap();
+        let secrets = crate::keychain::MemoryKeychain::default();
+        let lights = crate::services::check_services(&lib, &secrets).unwrap();
+        assert_eq!(lights.len(), 4);
+        assert!(lights.iter().any(|l| l.service == "llm" && l.light == "green"));
+    }
+
+    #[test]
+    fn closed_local_port_reports_lm_studio_not_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = crate::db::Library::open(dir.path()).unwrap();
+        crate::onboarding::init_default_library(&lib).unwrap();
+        lib.put_setting("adapter_mode", "live").unwrap();
+        lib.put_setting("llm_endpoint", "http://127.0.0.1:1234").unwrap();
+        lib.put_setting("mineru_endpoint", "http://127.0.0.1:9").unwrap();
+        lib.put_setting("embedding_endpoint", "http://127.0.0.1:9").unwrap();
+        let secrets = crate::keychain::MemoryKeychain::default();
+        let lights = crate::services::check_services(&lib, &secrets).unwrap();
+        let llm = lights.iter().find(|l| l.service == "llm").unwrap();
+        assert_eq!(llm.light, "red");
+        assert!(llm.friendly_message.contains("LM Studio"), "{}", llm.friendly_message);
+    }
+
+    #[test]
     fn cancellable_sleep_returns_quickly_after_cancel() {
         let (reg, _sink) = registry();
         let token = reg.register("t5");

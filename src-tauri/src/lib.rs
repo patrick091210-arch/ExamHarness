@@ -18,6 +18,7 @@ mod models;
 mod onboarding;
 mod qa;
 mod search;
+mod services;
 mod settings;
 mod tasks;
 
@@ -89,7 +90,8 @@ pub fn run() {
             commands::delete_question,
             commands::preview_delete_import,
             commands::delete_import,
-            commands::restore_deleted
+            commands::restore_deleted,
+            commands::check_services
         ])
         .run(tauri::generate_context!())
         .expect("error while running APForge");

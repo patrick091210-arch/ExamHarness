@@ -741,6 +741,34 @@ function QuestionEditor({
   );
 }
 
+function ServiceLights() {
+  const [lights, setLights] = useState<
+    { service: string; light: string; friendly_message: string }[]
+  >([]);
+  async function refreshLights() {
+    if (!inTauri()) return;
+    const { invoke } = await import("@tauri-apps/api/core");
+    setLights(await invoke("check_services"));
+  }
+  useEffect(() => {
+    void refreshLights();
+  }, []);
+  if (!lights.length) return null;
+  return (
+    <div className="service-lights">
+      {lights.map((item) => (
+        <p key={item.service}>
+          <span aria-hidden="true">{item.light === "green" ? "●" : item.light === "yellow" ? "▲" : "✕"}</span>{" "}
+          {item.friendly_message}
+        </p>
+      ))}
+      <button className="btn" type="button" onClick={() => void refreshLights()}>
+        重新检测
+      </button>
+    </div>
+  );
+}
+
 function SettingsWindow() {
   const panes = ["General", "Library", "Compile", "Search", "Accounts"] as const;
   const [pane, setPane] = useState<(typeof panes)[number]>(
@@ -801,6 +829,7 @@ function SettingsWindow() {
         {!settings && <p className="muted">Settings are available in the desktop app.</p>}
         {settings && pane === "General" && (
           <>
+            <ServiceLights />
             <label className="field">
               Default subject
               <select
