@@ -240,7 +240,7 @@ pub async fn list_approved(app: AppHandle) -> Result<Vec<QuestionRecord>, String
 pub async fn search_bank(app: AppHandle, query: BankSearchQuery) -> Result<Vec<SearchHit>, String> {
     spawn_cmd(app, move |state| {
         let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
-        embed_approved(&lib, &state.secrets).map_err(|e| e.to_string())?;
+        // D2: search reads the index built at import. It does not embed here.
         let mut hits = run_search(&lib, &state.secrets, &query).map_err(|e| e.to_string())?;
         attach_hit_images(&lib, &mut hits);
         Ok(hits)
@@ -587,4 +587,83 @@ pub fn start_import(app: AppHandle, path: String) -> Result<crate::tasks::TaskHa
         task_id,
         task_type: crate::tasks::TaskType::ImportParse,
     })
+}
+
+fn spawn_task(
+    app: &AppHandle,
+    prefix: &str,
+    task_type: crate::tasks::TaskType,
+    work: impl FnOnce(PathBuf, std::sync::Arc<dyn crate::keychain::SecretStore>, std::sync::Arc<crate::tasks::TaskRegistry>, String)
+        + Send
+        + 'static,
+) -> crate::tasks::TaskHandle {
+    let state = app.state::<AppState>();
+    let task_id = crate::tasks::new_task_id(prefix);
+    state.tasks.register(&task_id);
+    let root = state.library_root.clone();
+    let registry = state.tasks.clone();
+    let secrets: std::sync::Arc<dyn crate::keychain::SecretStore> =
+        std::sync::Arc::new(crate::keychain::OsKeychain);
+    let id = task_id.clone();
+    std::thread::spawn(move || work(root, secrets, registry, id));
+    crate::tasks::TaskHandle { task_id, task_type }
+}
+
+#[tauri::command]
+pub fn start_compose(app: AppHandle, request: ComposeRequest) -> crate::tasks::TaskHandle {
+    spawn_task(&app, "cmp", crate::tasks::TaskType::ExamCompose, move |root, secrets, registry, id| {
+        crate::tasks::compose_task::run_compose_task(root, secrets, request, registry, id);
+    })
+}
+
+#[tauri::command]
+pub fn start_export(
+    app: AppHandle,
+    exam_id: i64,
+    dest_dir: Option<String>,
+) -> crate::tasks::TaskHandle {
+    spawn_task(&app, "exp", crate::tasks::TaskType::PdfExport, move |root, secrets, registry, id| {
+        crate::tasks::compose_task::run_export_task(
+            root,
+            secrets,
+            exam_id,
+            dest_dir.map(PathBuf::from),
+            registry,
+            id,
+        );
+    })
+}
+
+#[tauri::command]
+pub fn preview_delete_question(app: AppHandle, question_id: i64) -> Result<crate::delete::DeletePreview, String> {
+    let state = app.state::<AppState>();
+    with_lib(&state, |lib| crate::delete::preview_question(lib, question_id))
+}
+
+#[tauri::command]
+pub fn delete_question(
+    app: AppHandle,
+    question_id: i64,
+    force: bool,
+) -> Result<crate::delete::DeleteUndo, String> {
+    let state = app.state::<AppState>();
+    with_lib(&state, |lib| crate::delete::delete_question(lib, question_id, force))
+}
+
+#[tauri::command]
+pub fn preview_delete_import(app: AppHandle, import_id: i64) -> Result<crate::delete::DeletePreview, String> {
+    let state = app.state::<AppState>();
+    with_lib(&state, |lib| crate::delete::preview_import(lib, import_id))
+}
+
+#[tauri::command]
+pub fn delete_import(app: AppHandle, import_id: i64, force: bool) -> Result<crate::delete::DeleteUndo, String> {
+    let state = app.state::<AppState>();
+    with_lib(&state, |lib| crate::delete::delete_import(lib, import_id, force))
+}
+
+#[tauri::command]
+pub fn restore_deleted(app: AppHandle, undo: crate::delete::DeleteUndo) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    with_lib(&state, |lib| crate::delete::restore(lib, &undo))
 }

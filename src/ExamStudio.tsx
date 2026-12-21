@@ -5,6 +5,8 @@ import {
   composeExam,
   examPdfDataUrl,
   exportExam,
+  startExport,
+  waitForTask,
   getExam,
   listApproved,
   loadMockBank,
@@ -195,9 +197,22 @@ export function ExamStudio({
     setBusy("Exporting");
     setError(null);
     try {
+      const { open, save } = await import("@tauri-apps/plugin-dialog");
+      void open;
+      const chosen = await save({
+        defaultPath: "APForge 试卷",
+        title: "选择导出位置",
+      });
+      if (!chosen) {
+        setBusy(null);
+        return;
+      }
+      const dest = chosen.replace(/\/[^/]+$/, "");
+      const handle = await startExport(exam.id, dest || chosen);
+      await waitForTask(handle.taskId);
       const outcome = await exportExam(exam.id);
       applyExam(outcome.exam);
-      setExportNote(`Saved student PDF, teacher PDF, and LaTeX zip.`);
+      setExportNote(`已导出到 ${dest || chosen}`);
     } catch (err) {
       setError(String(err));
     } finally {

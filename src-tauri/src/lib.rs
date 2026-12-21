@@ -3,6 +3,7 @@ mod commands;
 mod compile;
 mod compose;
 mod db;
+mod delete;
 mod embed;
 mod error;
 mod exam_store;
@@ -81,7 +82,14 @@ pub fn run() {
             commands::engine_availability,
             commands::list_tasks,
             commands::cancel_task,
-            commands::start_import
+            commands::start_import,
+            commands::start_compose,
+            commands::start_export,
+            commands::preview_delete_question,
+            commands::delete_question,
+            commands::preview_delete_import,
+            commands::delete_import,
+            commands::restore_deleted
         ])
         .run(tauri::generate_context!())
         .expect("error while running APForge");

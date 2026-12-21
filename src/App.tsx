@@ -10,6 +10,11 @@ import {
   getSubjects,
   startImport,
   waitForTask,
+  previewDeleteImport,
+  deleteImport,
+  restoreDeleted,
+  previewDeleteQuestion,
+  deleteQuestion,
   inTauri,
   libraryPath,
   onImportProgress,
@@ -81,6 +86,26 @@ function PrimaryWindow() {
   const [exportNonce, setExportNonce] = useState(0);
   const { tasks, cancel } = useTasks();
   const [panelOpen, setPanelOpen] = useState(false);
+  const undoRef = useRef<import("./api").DeleteUndo | null>(null);
+  useEffect(() => {
+    const onUndo = (event: Event) => {
+      undoRef.current = (event as CustomEvent).detail;
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === "z" && undoRef.current) {
+        event.preventDefault();
+        const undo = undoRef.current;
+        undoRef.current = null;
+        void restoreDeleted(undo).then(() => refresh());
+      }
+    };
+    window.addEventListener("apforge-undo", onUndo);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("apforge-undo", onUndo);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
   const taskViews = Object.values(tasks);
   const focusTask =
     taskViews.find((view) => !["completed", "failed", "cancelled"].includes(view.latest.status)) ??
@@ -282,6 +307,26 @@ function PrimaryWindow() {
               {selected?.question.status === "approved" ? "Approved" : "Approve"}
             </button>
           )}
+          {workspace === "import" && selected && (
+            <button
+              className="btn"
+              type="button"
+              onClick={() =>
+                void previewDeleteQuestion(selected.question.id).then(async (preview) => {
+                  const names = preview.exams.map((exam) => exam.title).join("、");
+                  const message = names
+                    ? `这道题正在这些试卷里使用：${names}。仍要删除吗？`
+                    : "删除这道题？可以用 ⌘Z 撤销。";
+                  if (!window.confirm(message)) return;
+                  const undo = await deleteQuestion(selected.question.id, preview.exams.length > 0);
+                  window.dispatchEvent(new CustomEvent("apforge-undo", { detail: undo }));
+                  await refresh();
+                })
+              }
+            >
+              删除
+            </button>
+          )}
           {workspace === "studio" && (
             <button
               className="btn-prominent"
@@ -446,6 +491,24 @@ function ImportReview({
                 <div className="status-error caption">{group.import.error_text}</div>
               )}
             </div>
+            <button
+              className="btn"
+              type="button"
+              onClick={() =>
+                void previewDeleteImport(group.import.id).then(async (preview) => {
+                  const names = preview.exams.map((exam) => exam.title).join("、");
+                  const message = names
+                    ? `这次导入的题目正在这些试卷里使用：${names}。仍要删除整次导入吗？`
+                    : "删除这次导入的全部题目？可以用 ⌘Z 撤销。";
+                  if (!window.confirm(message)) return;
+                  const undo = await deleteImport(group.import.id, preview.exams.length > 0);
+                  window.dispatchEvent(new CustomEvent("apforge-undo", { detail: undo }));
+                  await onSaved();
+                })
+              }
+            >
+              删除这次导入
+            </button>
             {group.items.map((item, index) => (
               <button
                 key={item.question.id}
