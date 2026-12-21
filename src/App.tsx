@@ -160,6 +160,8 @@ function PrimaryWindow() {
       setWorkspace("import");
     } catch (err) {
       setError(String(err));
+      // The failed import row is written before the error returns; show it.
+      await refresh().catch(() => undefined);
     } finally {
       setBusy(false);
       setProgress(null);
@@ -176,6 +178,11 @@ function PrimaryWindow() {
       setError(String(err));
     }
   }
+
+  // An error belongs to the page where it happened; leaving that page clears it.
+  useEffect(() => {
+    setError(null);
+  }, [workspace]);
 
   const title =
     workspace === "import"
@@ -552,6 +559,7 @@ function QuestionEditor({
               onChange={(e) => {
                 const choices = draft.choices.slice();
                 choices[index] = { ...choice, text_md: e.target.value };
+                setDraft({ ...draft, choices });
               }}
             />
           </label>
@@ -982,7 +990,10 @@ function statusLabel(status: string): string {
   if (status === "approved" || status === "done") return "Approved";
   if (status === "failed") return "Failed";
   if (status === "running") return "Running";
-  return status;
+  if (status === "queued") return "Queued";
+  if (status === "draft") return "Draft";
+  if (status === "archived") return "Archived";
+  return status.replace(/_/g, " ");
 }
 
 function statusClass(status: string): string {

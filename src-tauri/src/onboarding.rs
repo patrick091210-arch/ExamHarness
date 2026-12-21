@@ -117,13 +117,14 @@ pub fn check_connectivity(lib: &Library, secrets: &dyn SecretStore) -> AppResult
         }
         req.send().map_err(Into::into)
     }) {
-        Ok(response) if response.status().is_success() || response.status().as_u16() == 401 => {
+        Ok(response) if response.status().is_success() => {
             state.connectivity = "ok".into();
-            state.connectivity_detail = if response.status().as_u16() == 401 {
-                "The LLM endpoint responded. The saved key was rejected; update it in Settings › Accounts.".into()
-            } else {
-                "The LLM endpoint responded.".into()
-            };
+            state.connectivity_detail = "The LLM endpoint responded.".into();
+        }
+        Ok(response) if matches!(response.status().as_u16(), 401 | 403) => {
+            state.connectivity = "failed".into();
+            state.connectivity_detail =
+                "The LLM endpoint responded, but the saved key was rejected. Update it in Settings › Accounts.".into();
         }
         Ok(response) => {
             let status = response.status();
