@@ -330,20 +330,16 @@ function PrimaryWindow() {
             </div>
           )}
           <TaskCapsule views={taskViews} onOpen={() => setPanelOpen(true)} />
+          {workspace !== "bank" && (
           <input
             ref={searchRef}
             type="search"
-            placeholder={
-              workspace === "import"
-                ? copy.searchImports
-                : workspace === "bank"
-                  ? copy.searchQuestions
-                  : copy.search
-            }
+            placeholder={workspace === "import" ? copy.searchImports : copy.search}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             aria-label={copy.search}
           />
+          )}
           <button
             className="btn icon-btn"
             aria-label={inspector ? copy.hideInspector : copy.showInspector}
