@@ -4,6 +4,7 @@ import {
   approveQuestion,
   bankUnits,
   getOnboarding,
+  getSettings,
   getReviewQueue,
   getSubjects,
   getUiState,
@@ -93,6 +94,8 @@ function PrimaryWindow() {
   const [exam, setExam] = useState<ExamRecord | null>(null);
   const [pendingQuestionId, setPendingQuestionId] = useState<number | null>(null);
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
+  const [sampleMode, setSampleMode] = useState(false);
+  const [sampleBanner, setSampleBanner] = useState(() => localStorage.getItem("sample-banner") !== "hidden");
   const [helpOpen, setHelpOpen] = useState(false);
   const [compileNonce, setCompileNonce] = useState(0);
   const [exportNonce, setExportNonce] = useState(0);
@@ -185,6 +188,9 @@ function PrimaryWindow() {
     getOnboarding()
       .then(setOnboarding)
       .catch((err) => setError(String(err)));
+    getSettings()
+      .then((settings) => setSampleMode(settings.adapter_mode === "mock"))
+      .catch(() => undefined);
     getUiState()
       .then(async (state) => {
         if (state.workspace === "import" || state.workspace === "bank" || state.workspace === "studio" || state.workspace === "history") {
@@ -369,6 +375,31 @@ function PrimaryWindow() {
             </button>
           )}
         </header>
+        {sampleMode && sampleBanner && onboarding?.complete && (
+          <p className="sample-banner" role="status">
+            正在使用示例题库
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                void import("./api").then(({ openSettingsWindow }) => openSettingsWindow());
+              }}
+            >
+              连接我的服务
+            </button>
+            <button
+              className="btn"
+              type="button"
+              aria-label="关闭示例题提示"
+              onClick={() => {
+                localStorage.setItem("sample-banner", "hidden");
+                setSampleBanner(false);
+              }}
+            >
+              关闭
+            </button>
+          </p>
+        )}
         {error && (
           <p className="status-error error-banner" role="alert">
             {error}
@@ -445,7 +476,19 @@ function PrimaryWindow() {
         </div>
       </div>
       {onboarding && !onboarding.complete && (
-        <FirstLaunch state={onboarding} onDone={setOnboarding} />
+        <FirstLaunch
+          state={onboarding}
+          onDone={(next) => {
+            setOnboarding(next);
+            setSampleMode(next.adapter_mode === "mock");
+          }}
+          onImportPath={(path) => {
+            void startImport(path).then((handle) => {
+              setPanelOpen(true);
+              return waitForTask(handle.taskId).then(() => refresh());
+            });
+          }}
+        />
       )}
       {helpOpen && (
         <div className="wizard-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-title">

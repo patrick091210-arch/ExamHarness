@@ -1,26 +1,52 @@
-import { useState } from "react";
-import { checkApiConnectivity, completeOnboarding } from "./api";
+import { useEffect, useState } from "react";
+import { completeOnboarding, loadMockBank, pickImportFile } from "./api";
+import { copy } from "./copy/zh-Hans";
 import type { OnboardingState } from "./types";
+
+type Light = { service: string; light: string; friendly_message: string };
 
 export function FirstLaunch({
   state,
   onDone,
+  onImportPath,
 }: {
   state: OnboardingState;
   onDone: (next: OnboardingState) => void;
+  onImportPath: (path: string) => void;
 }) {
-  const [step, setStep] = useState(0);
-  const [current, setCurrent] = useState(state);
-  const [template, setTemplate] = useState(state.default_template || "mixed");
+  const [lights, setLights] = useState<Light[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const keysPresent = current.mineru_key_saved || current.llm_key_saved || current.embedding_key_saved;
+  const [advanced, setAdvanced] = useState(false);
+
+  async function refresh() {
+    setBusy(true);
+    setError(null);
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      setLights(await invoke("check_services"));
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const mineru = lights.find((item) => item.service === "mineru");
+  const llm = lights.find((item) => item.service === "llm");
+  const liveReady = state.mineru_key_saved && state.llm_key_saved;
+  const ready = liveReady && mineru?.light === "green" && llm?.light === "green";
 
   async function finish(useMock: boolean) {
     setBusy(true);
     setError(null);
     try {
-      const next = await completeOnboarding(useMock, template);
+      if (useMock) await loadMockBank();
+      const next = await completeOnboarding(useMock, state.default_template || "mixed");
       onDone(next);
     } catch (err) {
       setError(String(err));
@@ -29,11 +55,14 @@ export function FirstLaunch({
     }
   }
 
-  async function check() {
+  async function chooseFile() {
+    const path = await pickImportFile();
+    if (!path) return;
     setBusy(true);
-    setError(null);
     try {
-      setCurrent(await checkApiConnectivity());
+      const next = await completeOnboarding(false, state.default_template || "mixed");
+      onDone(next);
+      onImportPath(path);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -43,49 +72,36 @@ export function FirstLaunch({
 
   return (
     <div className="wizard-backdrop" role="dialog" aria-modal="true" aria-labelledby="wizard-title">
-      <div className="wizard">
-        <h1 id="wizard-title">欢迎使用 APForge</h1>
-        {step === 0 && (
-          <>
-            <p>
-              把 AP 真题变成你自己的题库，一键组出可打印的试卷。所有题目都保存在这台 Mac 上。
-            </p>
+      <div className="wizard launch-cards">
+        <h1 id="wizard-title">{copy.welcome}</h1>
+        <p>{copy.welcomeBody}</p>
+        <div className="launch-grid">
+          <ServiceCard
+            title="① 文档识别服务"
+            light={liveReady ? mineru : { service: "mineru", light: "red", friendly_message: "尚未连接文档识别服务。" }}
+            onCheck={() => void refresh()}
+            busy={busy}
+          />
+          <ServiceCard
+            title="② AI 模型"
+            light={liveReady ? llm : { service: "llm", light: "red", friendly_message: "尚未连接 AI 模型。" }}
+            onCheck={() => void refresh()}
+            busy={busy}
+          />
+          <section className="launch-card">
+            <h2>③ 导入第一份试卷</h2>
             <p className="muted">
-              {current.tectonic_available
-                ? "高精度试卷排版已就绪"
-                : "高精度排版组件缺失，请重新安装 APForge"}
+              {ready ? "把 PDF 拖到这里，或选择文件。" : "前两项都连通后，就可以导入自己的试卷。"}
             </p>
-          </>
-        )}
-        {step === 1 && (
-          <>
-            <p>连接服务后，就能识别你自己的试卷。</p>
-            <p className={current.connectivity === "failed" ? "status-error" : "muted"}>
-              {current.connectivity_detail}
-            </p>
-            <p className="caption">
-              文档识别密钥：{current.mineru_key_saved ? "已保存" : "未填写"} · AI 模型密钥：
-              {current.llm_key_saved ? "已保存" : "未填写"} · 智能搜题密钥：
-              {current.embedding_key_saved ? "已保存" : "未填写"}
-            </p>
-            <button className="btn" type="button" onClick={() => void check()} disabled={busy}>
-              检测连接
+            <button className="btn-prominent" type="button" disabled={!ready || busy} onClick={() => void chooseFile()}>
+              {copy.chooseFile}
             </button>
-          </>
-        )}
-        {step === 2 && (
-          <>
-            <p>默认试卷样式可以稍后在组卷时再选。</p>
-            <label className="field">
-              默认试卷
-              <select value={template} onChange={(e) => setTemplate(e.target.value)}>
-                <option value="mixed">选择题和简答题</option>
-                <option value="ap_mcq">仅选择题</option>
-                <option value="ap_frq">仅简答题</option>
-              </select>
-            </label>
-          </>
-        )}
+          </section>
+        </div>
+        <button className="btn" type="button" onClick={() => setAdvanced((v) => !v)}>
+          {advanced ? "收起高级选项" : "高级选项（服务地址、模型名称）"}
+        </button>
+        {advanced && <p className="caption">服务地址和模型名称在设置 › 高级选项里修改。</p>}
         {error && (
           <p className="status-error" role="alert">
             {error}
@@ -93,29 +109,39 @@ export function FirstLaunch({
         )}
         <div className="wizard-actions">
           <button className="btn" type="button" onClick={() => void finish(true)} disabled={busy}>
-            先用示例题体验
+            {copy.useSample}
           </button>
-          {step > 0 && (
-            <button className="btn" type="button" onClick={() => setStep(step - 1)} disabled={busy}>
-              上一步
-            </button>
-          )}
-          {step < 2 ? (
-            <button className="btn-prominent" type="button" onClick={() => setStep(step + 1)}>
-              下一步
-            </button>
-          ) : (
-            <button
-              className="btn-prominent"
-              type="button"
-              disabled={busy}
-              onClick={() => void finish(!keysPresent)}
-            >
-              开始使用
-            </button>
-          )}
+          <button className="btn" type="button" onClick={() => void finish(false)} disabled={busy}>
+            {copy.setupLater}
+          </button>
         </div>
       </div>
     </div>
+  );
+}
+
+function ServiceCard({
+  title,
+  light,
+  onCheck,
+  busy,
+}: {
+  title: string;
+  light?: Light;
+  onCheck: () => void;
+  busy: boolean;
+}) {
+  const mark = light?.light === "green" ? "●" : light?.light === "yellow" ? "▲" : "✕";
+  const tone = light?.light === "green" ? "status-ok" : light?.light === "yellow" ? "status-review" : "status-error";
+  return (
+    <section className="launch-card">
+      <h2>{title}</h2>
+      <p className={tone}>
+        <span aria-hidden="true">{light ? mark : "○"}</span> {light?.friendly_message ?? "尚未检测"}
+      </p>
+      <button className="btn" type="button" onClick={onCheck} disabled={busy}>
+        {copy.checkConnection}
+      </button>
+    </section>
   );
 }
