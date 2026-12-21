@@ -13,11 +13,53 @@ pub struct LiveSplitter {
 
 impl QuestionSplitter for LiveSplitter {
     fn split(&self, document: &ParsedDocument) -> AppResult<SplitDocument> {
+        self.split_with(document, &mut |_, _, _| {}, &|| false)
+    }
+
+    fn split_with(
+        &self,
+        document: &ParsedDocument,
+        on_chunk: &mut dyn FnMut(u32, u32, u32),
+        cancel: &dyn Fn() -> bool,
+    ) -> AppResult<SplitDocument> {
         if self.api_key.trim().is_empty() {
             return Err(AppError::msg(
                 "Add an LLM API key in Settings › Accounts, or switch to Mock mode.",
             ));
         }
+        // D7: 4-page chunks overlapping 1 page. A document with no page index
+        // is one chunk.
+        let pages = super::chunk::total_pages(document);
+        let windows = super::chunk::page_windows(pages);
+        let total = windows.len() as u32;
+        let mut parts = Vec::new();
+        let mut found = 0u32;
+        for (i, (start, end)) in windows.iter().enumerate() {
+            if cancel() {
+                return Err(AppError::Cancelled);
+            }
+            let piece = if total == 1 {
+                document.clone()
+            } else {
+                super::chunk::slice_pages(document, *start, *end)
+            };
+            let part = self.split_one(&piece)?;
+            found += part.questions.len() as u32;
+            parts.push(part);
+            on_chunk(i as u32 + 1, total, found);
+        }
+        let merged = super::chunk::merge_chunks(parts);
+        if merged.questions.is_empty() {
+            return Err(AppError::msg(
+                "The LLM found no questions in this document. Review the Markdown extract.",
+            ));
+        }
+        Ok(merged)
+    }
+}
+
+impl LiveSplitter {
+    fn split_one(&self, document: &ParsedDocument) -> AppResult<SplitDocument> {
         let endpoint = require_endpoint(&self.endpoint, "LLM")?;
         let client = blocking_client(Duration::from_secs(120))?;
         let url = format!("{endpoint}/v1/chat/completions");
@@ -57,17 +99,11 @@ impl QuestionSplitter for LiveSplitter {
         let content = response["choices"][0]["message"]["content"]
             .as_str()
             .ok_or_else(|| AppError::msg("The LLM returned no structured question list."))?;
-        let parsed: SplitDocument = serde_json::from_str(content).map_err(|e| {
+        serde_json::from_str(content).map_err(|e| {
             AppError::msg(format!(
                 "The LLM output was not valid question JSON. {e}"
             ))
-        })?;
-        if parsed.questions.is_empty() {
-            return Err(AppError::msg(
-                "The LLM found no questions in this document. Review the Markdown extract.",
-            ));
-        }
-        Ok(parsed)
+        })
     }
 }
 

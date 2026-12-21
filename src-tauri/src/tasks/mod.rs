@@ -8,6 +8,9 @@ pub use event::*;
 pub use runtime::*;
 
 #[cfg(test)]
+mod fake_mineru;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::error::AppError;
@@ -202,6 +205,31 @@ mod tests {
         let llm = lights.iter().find(|l| l.service == "llm").unwrap();
         assert_eq!(llm.light, "red");
         assert!(llm.friendly_message.contains("LM Studio"), "{}", llm.friendly_message);
+    }
+
+    #[test]
+    fn fake_mineru_reports_real_page_progress() {
+        let server = fake_mineru::start();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("paper.pdf");
+        std::fs::write(&source, b"%PDF-1.4 fake").unwrap();
+        let ticks = std::sync::Mutex::new(Vec::new());
+        let parsed = crate::adapters::mineru::parse_cloud_v4_with(
+            &server.base,
+            "test-token",
+            &source,
+            &dir.path().join("out"),
+            &mut |tick| ticks.lock().unwrap().push(tick),
+            &|| false,
+        )
+        .expect("parse");
+        assert!(parsed.markdown.contains("Question"));
+        let ticks = ticks.into_inner().unwrap();
+        assert!(
+            ticks.iter().any(|t| t.extracted_pages == Some(2) && t.total_pages == Some(4)),
+            "{ticks:?}"
+        );
+        assert!(ticks.iter().any(|t| t.state == "done"));
     }
 
     #[test]

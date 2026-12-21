@@ -10,10 +10,40 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+/// Progress from a compile. `repair` is set while LaTeX is being repaired.
+#[derive(Debug, Clone)]
+pub struct CompileTick {
+    pub variant: String,
+    pub attempt: u8,
+    pub repair: bool,
+    pub question_number: Option<usize>,
+    pub message: String,
+}
+
+pub struct CompileControl<'a> {
+    pub cancel: &'a dyn Fn() -> bool,
+    pub on_tick: &'a mut dyn FnMut(CompileTick),
+}
+
 pub fn compile_exam(
     lib: &Library,
     secrets: &dyn SecretStore,
     exam_id: i64,
+) -> AppResult<CompileOutcome> {
+    let cancel = || false;
+    let mut on_tick = |_: CompileTick| {};
+    let mut control = CompileControl {
+        cancel: &cancel,
+        on_tick: &mut on_tick,
+    };
+    compile_exam_with(lib, secrets, exam_id, &mut control)
+}
+
+pub fn compile_exam_with(
+    lib: &Library,
+    secrets: &dyn SecretStore,
+    exam_id: i64,
+    control: &mut CompileControl<'_>,
 ) -> AppResult<CompileOutcome> {
     let mut exam = lib.load_exam(exam_id)?;
     if exam.items.is_empty() {
@@ -39,9 +69,9 @@ pub fn compile_exam(
         .and_then(|v| v.parse().ok())
         .unwrap_or(120);
     let mut repair_attempts = 0;
-    let student = compile_variant(lib, secrets, &exam, "student", &engine, timeout, &mut repair_attempts)?;
+    let student = compile_variant(lib, secrets, &exam, "student", &engine, timeout, &mut repair_attempts, control)?;
     exam = lib.load_exam(exam_id)?;
-    let teacher = compile_variant(lib, secrets, &exam, "teacher", &engine, timeout, &mut repair_attempts)?;
+    let teacher = compile_variant(lib, secrets, &exam, "teacher", &engine, timeout, &mut repair_attempts, control)?;
 
     let failed = student.tectonic_status != "succeeded" || teacher.tectonic_status != "succeeded";
     let failing = student
@@ -70,6 +100,7 @@ fn compile_variant(
     engine: &str,
     timeout_sec: u64,
     repair_attempts: &mut i64,
+    control: &mut CompileControl<'_>,
 ) -> AppResult<CompileRecord> {
     let rendered = render_exam(lib, exam)?;
     let tex_path = if variant == "teacher" {
@@ -79,24 +110,42 @@ fn compile_variant(
     };
     let mut source = fs::read_to_string(&tex_path)?;
     let mut last_log = String::new();
+    // Keep the previous preview until this compile succeeds, so a cancel or a
+    // failure leaves the last good PDF in place.
+    let rel = format!(
+        "previews/{}/{}.pdf",
+        exam.uuid,
+        if variant == "teacher" { "teacher" } else { "student" }
+    );
+    let dest = lib.root.join(&rel);
+    let previous = dest.with_extension("pdf.prev");
+    if dest.exists() {
+        let _ = fs::copy(&dest, &previous);
+    }
     for attempt in 0..=3 {
+        if (control.cancel)() {
+            restore_preview(&dest, &previous);
+            return Err(AppError::Cancelled);
+        }
+        (control.on_tick)(CompileTick {
+            variant: variant.into(),
+            attempt: attempt as u8,
+            repair: false,
+            question_number: None,
+            message: format!("正在排版{}", if variant == "teacher" { "解析卷" } else { "学生卷" }),
+        });
         fs::write(&tex_path, &source)?;
-        match run_engine(engine, &rendered.work_dir, &tex_path, timeout_sec) {
+        match run_engine_cancellable(engine, &rendered.work_dir, &tex_path, timeout_sec, control.cancel) {
             Ok(log) => {
                 let pdf_name = tex_path.with_extension("pdf");
                 if !pdf_name.exists() {
                     last_log = log;
                 } else {
-                    let rel = format!(
-                        "previews/{}/{}.pdf",
-                        exam.uuid,
-                        if variant == "teacher" { "teacher" } else { "student" }
-                    );
-                    let dest = lib.root.join(&rel);
                     if let Some(parent) = dest.parent() {
                         fs::create_dir_all(parent)?;
                     }
                     fs::copy(&pdf_name, &dest)?;
+                    let _ = fs::remove_file(&previous);
                     let id = lib.insert_compile(
                         exam.id,
                         "succeeded",
@@ -109,15 +158,44 @@ fn compile_variant(
                     return lib.load_compile(id);
                 }
             }
-            Err(log) => last_log = log,
+            Err(log) => {
+                if (control.cancel)() || log.contains("cancelled") {
+                    restore_preview(&dest, &previous);
+                    return Err(AppError::Cancelled);
+                }
+                last_log = log;
+            }
         }
         if attempt == 3 {
             break;
         }
         *repair_attempts += 1;
+        let qn = question_number_from_log(&last_log, exam);
+        (control.on_tick)(CompileTick {
+            variant: variant.into(),
+            attempt: (attempt + 1) as u8,
+            repair: true,
+            question_number: qn,
+            message: match qn {
+                Some(n) => format!("第 {n} 题公式有误，正在自动修复（第 {}/3 次）", attempt + 1),
+                None => format!("公式有误，正在自动修复（第 {}/3 次）", attempt + 1),
+            },
+        });
+        if (control.cancel)() {
+            restore_preview(&dest, &previous);
+            return Err(AppError::Cancelled);
+        }
         let composer = build_composer(lib, secrets)?;
-        source = composer.repair(&source, &last_log)?;
+        // The repair request cannot be interrupted mid-flight; its result is
+        // discarded if the task was cancelled while it ran.
+        let repaired = composer.repair(&source, &last_log);
+        if (control.cancel)() {
+            restore_preview(&dest, &previous);
+            return Err(AppError::Cancelled);
+        }
+        source = repaired?;
     }
+    restore_preview(&dest, &previous);
     let failing = failing_question_from_log(&last_log, exam);
     let id = lib.insert_compile(
         exam.id,
@@ -270,7 +348,28 @@ fn system_engine(name: &str) -> Option<PathBuf> {
     None
 }
 
+fn restore_preview(dest: &Path, previous: &Path) {
+    if previous.exists() {
+        let _ = fs::copy(previous, dest);
+        let _ = fs::remove_file(previous);
+    }
+}
+
+fn question_number_from_log(log: &str, exam: &ExamRecord) -> Option<usize> {
+    exam.items.iter().position(|item| log.contains(&format!("QID:{}", item.question_id))).map(|i| i + 1)
+}
+
 fn run_engine(engine: &str, work_dir: &Path, tex_path: &Path, timeout_sec: u64) -> Result<String, String> {
+    run_engine_cancellable(engine, work_dir, tex_path, timeout_sec, &|| false)
+}
+
+fn run_engine_cancellable(
+    engine: &str,
+    work_dir: &Path,
+    tex_path: &Path,
+    timeout_sec: u64,
+    cancel: &dyn Fn() -> bool,
+) -> Result<String, String> {
     let file_name = tex_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -290,7 +389,7 @@ fn run_engine(engine: &str, work_dir: &Path, tex_path: &Path, timeout_sec: u64) 
         cmd
     };
     command.current_dir(work_dir);
-    let output = run_with_timeout(command, Duration::from_secs(timeout_sec.max(5)))?;
+    let output = run_with_timeout_cancel(command, Duration::from_secs(timeout_sec.max(5)), cancel)?;
     let log = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -303,7 +402,15 @@ fn run_engine(engine: &str, work_dir: &Path, tex_path: &Path, timeout_sec: u64) 
     }
 }
 
-pub(crate) fn run_with_timeout(mut command: Command, timeout: Duration) -> Result<std::process::Output, String> {
+pub(crate) fn run_with_timeout(command: Command, timeout: Duration) -> Result<std::process::Output, String> {
+    run_with_timeout_cancel(command, timeout, &|| false)
+}
+
+fn run_with_timeout_cancel(
+    mut command: Command,
+    timeout: Duration,
+    cancel: &dyn Fn() -> bool,
+) -> Result<std::process::Output, String> {
     let mut child = command
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -317,6 +424,11 @@ pub(crate) fn run_with_timeout(mut command: Command, timeout: Duration) -> Resul
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
+                if cancel() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("cancelled".into());
+                }
                 if start.elapsed() > timeout {
                     let _ = child.kill();
                     let _ = child.wait();

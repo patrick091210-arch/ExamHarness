@@ -14,6 +14,21 @@ pub fn export_exam(
     secrets: &dyn SecretStore,
     exam_id: i64,
 ) -> AppResult<ExportOutcome> {
+    let cancel = || false;
+    let mut on_tick = |_: crate::compile::CompileTick| {};
+    let mut control = crate::compile::CompileControl {
+        cancel: &cancel,
+        on_tick: &mut on_tick,
+    };
+    export_exam_with(lib, secrets, exam_id, &mut control)
+}
+
+pub fn export_exam_with(
+    lib: &Library,
+    secrets: &dyn SecretStore,
+    exam_id: i64,
+    control: &mut crate::compile::CompileControl<'_>,
+) -> AppResult<ExportOutcome> {
     let mut exam = lib.load_exam(exam_id)?;
     let student_ready = lib
         .latest_compile(exam_id, "student")?
@@ -21,7 +36,10 @@ pub fn export_exam(
         .map(|rel| lib.root.join(rel).exists())
         .unwrap_or(false);
     if (exam.status != "compiled" && exam.status != "exported") || !student_ready {
-        compile_exam(lib, secrets, exam_id)?;
+        if (control.cancel)() {
+            return Err(crate::error::AppError::Cancelled);
+        }
+        crate::compile::compile_exam_with(lib, secrets, exam_id, control)?;
         exam = lib.load_exam(exam_id)?;
     }
     if exam.status != "compiled" && exam.status != "exported" {

@@ -37,6 +37,11 @@ pub fn run() {
             }));
             app.manage(state);
             menu::install_menu(app.handle())?;
+            if std::env::var("APFORGE_TASK_GALLERY").ok().as_deref() == Some("1") {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.eval("window.location.replace('/?window=task-gallery')");
+                }
+            }
             Ok(())
         })
         .on_menu_event(|app, event| {

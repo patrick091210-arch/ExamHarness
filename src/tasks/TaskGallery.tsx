@@ -104,7 +104,6 @@ export function TaskGallery() {
       </div>
       {CASES.map((item) => (
         <div key={item.name}>
-          <h1>{item.name}</h1>
           <TaskProgressPanel
             view={item.view}
             onCancel={() => undefined}

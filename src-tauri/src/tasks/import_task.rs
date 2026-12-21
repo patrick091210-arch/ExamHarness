@@ -145,7 +145,21 @@ fn run_stages(
     pause(ctx)?;
     ctx.checkpoint()?;
     let parser = build_parser_for(lib, secrets)?;
-    let parsed = parser.parse_file(source, &partial)?;
+    let cancel_flag = ctx.cancel.clone();
+    let recognize_started = std::time::Instant::now();
+    // The parser calls back on this thread between polls, so each tick is
+    // emitted immediately with the real page counts and elapsed time.
+    let ctx_ptr = ctx as *mut TaskContext;
+    let parsed = {
+        let cancel = || cancel_flag.is_cancelled();
+        let mut on_tick = |tick: crate::adapters::ParseTick| {
+            // SAFETY: parse_file_with calls this on the same thread and does
+            // not use ctx; the pointer is only used during that call.
+            let ctx = unsafe { &mut *ctx_ptr };
+            emit_parse_tick(ctx, &tick, recognize_started.elapsed().as_secs());
+        };
+        parser.parse_file_with(source, &partial, &mut on_tick, &cancel)?
+    };
     let pages = page_count(&parsed);
     ctx.progress_items(pages, pages.max(1), "页", &format!("识别完成，共 {pages} 页"));
 
@@ -182,7 +196,21 @@ fn run_stages(
     pause(ctx)?;
     ctx.checkpoint()?;
     let splitter = build_splitter_for(lib, secrets)?;
-    let split = splitter.split(&parsed)?;
+    let cancel_flag = ctx.cancel.clone();
+    let ctx_ptr = ctx as *mut TaskContext;
+    let split = {
+        let cancel = || cancel_flag.is_cancelled();
+        let mut on_chunk = |done: u32, total: u32, found: u32| {
+            let ctx = unsafe { &mut *ctx_ptr };
+            ctx.progress_items(
+                done,
+                total.max(1),
+                "部分",
+                &format!("已拆出 {found} 道题（第 {done} / {total} 部分）"),
+            );
+        };
+        splitter.split_with(&parsed, &mut on_chunk, &cancel)?
+    };
     let total_q = split.questions.len() as u32;
     ctx.progress_items(
         total_q,
@@ -251,6 +279,26 @@ fn stat(label: &str, value: u32, tone: Option<&str>) -> TaskStat {
         label: label.into(),
         value: value.to_string(),
         tone: tone.map(|t| t.to_string()),
+    }
+}
+
+fn emit_parse_tick(ctx: &mut TaskContext, tick: &crate::adapters::ParseTick, elapsed_secs: u64) {
+    let waited = format!("已等待 {elapsed_secs} 秒");
+    match (tick.extracted_pages, tick.total_pages) {
+        (Some(done), Some(total)) if total > 0 => {
+            ctx.progress_items(done, total, "页", &format!("第 {done} / {total} 页 · {waited}"));
+        }
+        _ => {
+            let text = match tick.state.as_str() {
+                "waiting-file" => "等待上传完成",
+                "pending" => "识别服务正在排队",
+                "converting" => "正在整理识别结果",
+                "running" => "识别服务正在处理",
+                other if !other.is_empty() => other,
+                _ => "识别服务正在处理",
+            };
+            ctx.heartbeat(&format!("{text}，{waited}"));
+        }
     }
 }
 
