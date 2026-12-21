@@ -846,6 +846,10 @@ fieldset.field input[type="radio"] {
   margin: 0 0 8px;
 }
 
+.wizard.launch-cards {
+  width: min(920px, calc(100% - 48px));
+}
+
 .wizard {
   width: min(480px, calc(100% - 32px));
   background: var(--bg-content);
