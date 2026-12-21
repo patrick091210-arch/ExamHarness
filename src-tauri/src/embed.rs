@@ -117,6 +117,30 @@ pub fn embed_question(
     embed_questions(lib, secrets, &[question_id])
 }
 
+/// Import-time indexing (decision D2): embed a question even before approval.
+/// Search still returns only approved questions.
+pub fn embed_question_any_status(
+    lib: &Library,
+    secrets: &dyn SecretStore,
+    question_id: i64,
+) -> AppResult<()> {
+    let question = lib.load_question(question_id)?;
+    let embedder = build_embedder(lib, secrets)?;
+    lib.ensure_embedding_space(embedder.dimensions(), embedder.model_name())?;
+    let model_id = lib.embedding_model_id_for(embedder.model_name())?;
+    let text = embedding_text(lib, &question)?;
+    let hash = content_hash(&text);
+    if lib.embedding_is_current(question_id, model_id, &hash)? {
+        return Ok(());
+    }
+    let mut vectors = embedder.embed(&[text])?;
+    let vector = vectors
+        .pop()
+        .ok_or_else(|| AppError::msg("The embedding adapter returned no vectors."))?;
+    lib.store_embedding(question_id, model_id, &hash, &vector)?;
+    Ok(())
+}
+
 pub fn embed_approved(lib: &Library, secrets: &dyn SecretStore) -> AppResult<usize> {
     let ids = lib.approved_question_ids()?;
     embed_questions(lib, secrets, &ids)?;

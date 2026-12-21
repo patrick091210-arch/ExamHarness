@@ -71,6 +71,13 @@ impl Library {
                 params![now()],
             )?;
         }
+        if applied.unwrap_or(0) < 5 {
+            self.add_column_if_missing("imports", "source_sha256", "TEXT")?;
+            self.conn.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (5, ?1)",
+                params![now()],
+            )?;
+        }
         Ok(())
     }
 

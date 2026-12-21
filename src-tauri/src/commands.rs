@@ -24,7 +24,6 @@ pub struct AppState {
     pub lib: Mutex<Library>,
     pub secrets: OsKeychain,
     pub tasks: std::sync::Arc<crate::tasks::TaskRegistry>,
-    #[allow(dead_code)]
     pub library_root: PathBuf,
 }
 
@@ -554,4 +553,38 @@ pub fn list_tasks(app: AppHandle) -> Vec<crate::tasks::TaskSnapshot> {
 #[tauri::command]
 pub fn cancel_task(app: AppHandle, task_id: String) -> bool {
     app.state::<AppState>().tasks.cancel(&task_id)
+}
+
+#[tauri::command]
+pub fn start_import(app: AppHandle, path: String) -> Result<crate::tasks::TaskHandle, String> {
+    let state = app.state::<AppState>();
+    // D5: one import at a time. A second request is rejected rather than queued
+    // silently; the UI shows the running import.
+    let busy = state.tasks.list().iter().any(|snap| {
+        snap.latest.task_type == crate::tasks::TaskType::ImportParse
+            && !snap.latest.status.is_terminal()
+    });
+    if busy {
+        return Err("An import is already running.".into());
+    }
+    let task_id = crate::tasks::new_task_id("imp");
+    state.tasks.register(&task_id);
+    let root = state.library_root.clone();
+    let registry = state.tasks.clone();
+    let secrets: std::sync::Arc<dyn crate::keychain::SecretStore> =
+        std::sync::Arc::new(crate::keychain::OsKeychain);
+    let task_id_clone = task_id.clone();
+    std::thread::spawn(move || {
+        crate::tasks::import_task::run_import_task(
+            root,
+            secrets,
+            PathBuf::from(path),
+            registry,
+            task_id_clone,
+        );
+    });
+    Ok(crate::tasks::TaskHandle {
+        task_id,
+        task_type: crate::tasks::TaskType::ImportParse,
+    })
 }

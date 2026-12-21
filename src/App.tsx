@@ -8,7 +8,8 @@ import {
   getReviewQueue,
   getSettings,
   getSubjects,
-  importFile,
+  startImport,
+  waitForTask,
   inTauri,
   libraryPath,
   onImportProgress,
@@ -99,7 +100,7 @@ function PrimaryWindow() {
   // reassigned every render; a direct closure would keep the first render's state.
   const menuHandler = useRef<(id: string) => void>(() => {});
   menuHandler.current = (id: string) => {
-    if (id === "import") void startImport();
+    if (id === "import") void beginImport();
     if (id === "toggle_sidebar") setSidebar((v) => !v);
     if (id === "toggle_inspector") setInspector((v) => !v);
     if (id === "search" || id === "find") searchRef.current?.focus();
@@ -149,13 +150,14 @@ function PrimaryWindow() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function startImport() {
+  async function beginImport() {
     setError(null);
     const path = await pickImportFile();
     if (!path) return;
     setBusy(true);
     try {
-      await importFile(path);
+      const handle = await startImport(path);
+      await waitForTask(handle.taskId);
       await refresh();
       setWorkspace("import");
     } catch (err) {
@@ -226,7 +228,7 @@ function PrimaryWindow() {
           </button>
           <h1>{title}</h1>
           {workspace === "import" && (
-            <button className="btn" onClick={() => void startImport()} disabled={busy}>
+            <button className="btn" onClick={() => void beginImport()} disabled={busy}>
               Import…
             </button>
           )}
@@ -292,7 +294,7 @@ function PrimaryWindow() {
             inspector={inspector}
             subjects={subjects}
             onSaved={refresh}
-            onImport={() => void startImport()}
+            onImport={() => void beginImport()}
           />
         )}
         {workspace === "bank" && (

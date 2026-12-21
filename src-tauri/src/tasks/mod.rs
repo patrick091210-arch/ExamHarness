@@ -1,5 +1,6 @@
 pub mod errors;
 pub mod event;
+pub mod import_task;
 pub mod runtime;
 
 pub use event::*;
@@ -99,6 +100,42 @@ mod tests {
         let rec = errors::classify(&err, None);
         assert!(rec.friendly_message.contains("LM Studio"));
         assert_eq!(rec.suggested_action.id, "recheck");
+    }
+
+    #[test]
+    fn mock_import_task_emits_six_stages_and_indexes() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = crate::db::Library::open(dir.path()).unwrap();
+        crate::onboarding::init_default_library(&lib).unwrap();
+        drop(lib);
+        let source = dir.path().join("sample.pdf");
+        std::fs::write(&source, b"%PDF-mock").unwrap();
+        let sink = Arc::new(VecSink::default());
+        let reg = Arc::new(TaskRegistry::new(sink.clone()));
+        let secrets: Arc<dyn crate::keychain::SecretStore> =
+            Arc::new(crate::keychain::MemoryKeychain::default());
+        reg.register("imp_test");
+        import_task::run_import_task(
+            dir.path().to_path_buf(),
+            secrets,
+            source,
+            reg,
+            "imp_test".into(),
+        );
+        let events = sink.events.lock().unwrap().clone();
+        let stages: Vec<_> = events.iter().map(|e| e.stage_id.clone()).collect();
+        for id in ["upload", "recognize", "figures", "split", "index", "ready"] {
+            assert!(stages.iter().any(|s| s == id), "missing stage {id}: {stages:?}");
+        }
+        let last = events.last().unwrap();
+        assert_eq!(last.status, TaskStatus::Completed);
+        assert!(last.summary.is_some());
+        let lib = crate::db::Library::open(dir.path()).unwrap();
+        let count: i64 = lib
+            .conn
+            .query_row("SELECT COUNT(*) FROM questions", [], |r| r.get(0))
+            .unwrap();
+        assert!(count > 0);
     }
 
     #[test]

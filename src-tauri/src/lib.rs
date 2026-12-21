@@ -18,9 +18,6 @@ mod onboarding;
 mod qa;
 mod search;
 mod settings;
-// The task runtime is wired to commands in the next pull request; until then
-// its public surface is exercised only by its own tests.
-#[allow(dead_code)]
 mod tasks;
 
 use commands::AppState;
@@ -83,7 +80,8 @@ pub fn run() {
             commands::check_api_connectivity,
             commands::engine_availability,
             commands::list_tasks,
-            commands::cancel_task
+            commands::cancel_task,
+            commands::start_import
         ])
         .run(tauri::generate_context!())
         .expect("error while running APForge");
