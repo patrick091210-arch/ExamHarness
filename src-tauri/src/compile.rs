@@ -280,25 +280,56 @@ fn run_engine(engine: &str, work_dir: &Path, tex_path: &Path, timeout_sec: u64) 
     }
 }
 
-fn run_with_timeout(mut command: Command, timeout: Duration) -> Result<std::process::Output, String> {
+pub(crate) fn run_with_timeout(mut command: Command, timeout: Duration) -> Result<std::process::Output, String> {
     let mut child = command
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
+    // Drain both pipes while waiting: an engine that fills a pipe buffer blocks until it is read.
+    let stdout = child.stdout.take().map(drain_pipe);
+    let stderr = child.stderr.take().map(drain_pipe);
     let start = std::time::Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => return child.wait_with_output().map_err(|e| e.to_string()),
+            Ok(Some(status)) => break status,
             Ok(None) => {
                 if start.elapsed() > timeout {
                     let _ = child.kill();
+                    let _ = child.wait();
                     return Err("The TeX engine timed out.".into());
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
             Err(err) => return Err(err.to_string()),
         }
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: join_pipe(stdout)?,
+        stderr: join_pipe(stderr)?,
+    })
+}
+
+fn drain_pipe<R: std::io::Read + Send + 'static>(
+    mut pipe: R,
+) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        pipe.read_to_end(&mut buf)?;
+        Ok(buf)
+    })
+}
+
+fn join_pipe(
+    handle: Option<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
+) -> Result<Vec<u8>, String> {
+    match handle {
+        None => Ok(Vec::new()),
+        Some(handle) => handle
+            .join()
+            .map_err(|_| "Reading the TeX engine output failed.".to_string())?
+            .map_err(|e| e.to_string()),
     }
 }
 

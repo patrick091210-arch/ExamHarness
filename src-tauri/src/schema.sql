@@ -99,6 +99,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS questions_fts USING fts5(
   unit,
   skill,
   content = '',
+  contentless_delete = 1,
   tokenize = 'porter unicode61'
 );
 
