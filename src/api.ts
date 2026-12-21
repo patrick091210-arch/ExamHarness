@@ -44,6 +44,37 @@ export async function importFile(path: string): Promise<number> {
   return invoke("import_file", { path });
 }
 
+export type DeletePreview = { question_ids: number[]; exams: { exam_id: number; title: string }[] };
+export type DeleteUndo = {
+  question_ids: number[];
+  previous_status: [number, string][];
+  import_id: number | null;
+  import_status: string | null;
+};
+
+export async function previewDeleteQuestion(questionId: number): Promise<DeletePreview> {
+  return invoke("preview_delete_question", { questionId });
+}
+export async function deleteQuestion(questionId: number, force: boolean): Promise<DeleteUndo> {
+  return invoke("delete_question", { questionId, force });
+}
+export async function previewDeleteImport(importId: number): Promise<DeletePreview> {
+  return invoke("preview_delete_import", { importId });
+}
+export async function deleteImport(importId: number, force: boolean): Promise<DeleteUndo> {
+  return invoke("delete_import", { importId, force });
+}
+export async function restoreDeleted(undo: DeleteUndo): Promise<void> {
+  return invoke("restore_deleted", { undo });
+}
+
+export async function startCompose(request: unknown): Promise<{ taskId: string }> {
+  return invoke("start_compose", { request });
+}
+export async function startExport(examId: number, destDir: string | null): Promise<{ taskId: string }> {
+  return invoke("start_export", { examId, destDir });
+}
+
 export async function startImport(path: string): Promise<{ taskId: string; taskType: string }> {
   return invoke("start_import", { path });
 }

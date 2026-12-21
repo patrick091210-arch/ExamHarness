@@ -499,7 +499,7 @@ impl Library {
 
     pub fn review_items_for_import(&self, import_id: i64) -> AppResult<Vec<ReviewItem>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id FROM questions WHERE import_id = ?1 ORDER BY id",
+            "SELECT id FROM questions WHERE import_id = ?1 AND status != 'archived' ORDER BY id",
         )?;
         let ids: Vec<i64> = stmt
             .query_map(params![import_id], |row| row.get(0))?

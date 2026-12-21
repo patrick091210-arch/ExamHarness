@@ -1,5 +1,6 @@
 pub mod errors;
 pub mod event;
+pub mod compose_task;
 pub mod import_task;
 pub mod runtime;
 
@@ -136,6 +137,44 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM questions", [], |r| r.get(0))
             .unwrap();
         assert!(count > 0);
+    }
+
+    #[test]
+    fn delete_question_warns_when_used_in_an_exam_and_restore_brings_it_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = crate::db::Library::open(dir.path()).unwrap();
+        crate::onboarding::init_default_library(&lib).unwrap();
+        let secrets = crate::keychain::MemoryKeychain::default();
+        let source = dir.path().join("sample.pdf");
+        std::fs::write(&source, b"%PDF-mock").unwrap();
+        let ctx = crate::ingest::IngestContext {
+            lib: &lib,
+            secrets: &secrets,
+        };
+        let import_id = crate::ingest::run_import(&ctx, &source, |_| {}).unwrap();
+        let items = lib.review_items_for_import(import_id).unwrap();
+        let qid = items[0].question.id;
+        crate::ingest::approve_question(&lib, &secrets, qid).unwrap();
+        let exam_id = lib
+            .create_exam("Unit 3", None, "mixed", Some(45), None, None)
+            .unwrap();
+        lib.add_exam_question(exam_id, qid, "test").unwrap();
+        let preview = crate::delete::preview_question(&lib, qid).unwrap();
+        assert_eq!(preview.exams.len(), 1);
+        let err = crate::delete::delete_question(&lib, qid, false).unwrap_err();
+        assert!(err.to_string().contains("Unit 3"));
+        let undo = crate::delete::delete_question(&lib, qid, true).unwrap();
+        let status: String = lib
+            .conn
+            .query_row("SELECT status FROM questions WHERE id = ?1", [qid], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status, "archived");
+        crate::delete::restore(&lib, &undo).unwrap();
+        let status: String = lib
+            .conn
+            .query_row("SELECT status FROM questions WHERE id = ?1", [qid], |r| r.get(0))
+            .unwrap();
+        assert_eq!(status, "approved");
     }
 
     #[test]

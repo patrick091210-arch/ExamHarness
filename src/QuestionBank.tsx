@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { saveQuestion, searchBank, similarQuestions } from "./api";
+import {
+  deleteQuestion,
+  previewDeleteQuestion,
+  saveQuestion,
+  searchBank,
+  similarQuestions,
+} from "./api";
 import { KatexPreview } from "./KatexPreview";
 import type {
   BankSearchQuery,
@@ -281,6 +287,17 @@ export function QuestionBank({
                   setReloadKey((value) => value + 1);
                 }}
                 onAddToExam={() => onAddToExam(selected.id)}
+                onDelete={async () => {
+                  const preview = await previewDeleteQuestion(selected.id);
+                  const names = preview.exams.map((exam) => exam.title).join("、");
+                  const message = names
+                    ? `这道题正在这些试卷里使用：${names}。删除后这些试卷会缺题。仍要删除吗？`
+                    : "删除这道题？可以用 ⌘Z 撤销。";
+                  if (!window.confirm(message)) return;
+                  const undo = await deleteQuestion(selected.id, preview.exams.length > 0);
+                  window.dispatchEvent(new CustomEvent("apforge-undo", { detail: undo }));
+                  setReloadKey((value) => value + 1);
+                }}
               />
             )}
           </div>
@@ -371,6 +388,7 @@ function BankInspector({
   onSelectSimilar,
   onSaved,
   onAddToExam,
+  onDelete,
 }: {
   question: QuestionRecord;
   subjects: Subject[];
@@ -381,6 +399,7 @@ function BankInspector({
   onSelectSimilar: (id: number) => void;
   onSaved: () => Promise<void>;
   onAddToExam: () => void;
+  onDelete: () => Promise<void>;
 }) {
   return (
     <div className="bank-detail">
@@ -424,6 +443,9 @@ function BankInspector({
             </button>
             <button className="btn" type="button" onClick={onAddToExam}>
               Add to Exam
+            </button>
+            <button className="btn" type="button" onClick={() => void onDelete()}>
+              删除
             </button>
           </div>
         </>
