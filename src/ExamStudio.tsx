@@ -450,9 +450,9 @@ export function ExamStudio({
             }}
           >
             <strong>
-              {index + 1}. {item.question.kind.toUpperCase()}
+              {index + 1}. {item.question.kind === "frq" ? "简答题" : "选择题"}
             </strong>{" "}
-            <span className="caption">Unit {item.question.unit || "—"}</span>
+            <span className="caption">第 {item.question.unit || "—"} 单元</span>
             <div>
               <KatexPreview markdown={item.question.stem_md} images={item.question.images} />
             </div>

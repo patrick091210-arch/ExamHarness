@@ -88,10 +88,10 @@ export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: 
     <div className="pdf-preview" aria-label={label}>
       <div className="pdf-toolbar">
         <button className="btn" type="button" disabled={page <= 1} onClick={() => setPage((n) => n - 1)}>
-          Previous Page
+          上一页
         </button>
         <span className="caption">
-          Page {page} of {pageCount || "—"}
+          第 {page} / {pageCount || "—"} 页
         </span>
         <button
           className="btn"
@@ -99,7 +99,7 @@ export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: 
           disabled={!pageCount || page >= pageCount}
           onClick={() => setPage((n) => n + 1)}
         >
-          Next Page
+          下一页
         </button>
       </div>
       {error && <p className="status-error">{error}</p>}

@@ -295,3 +295,13 @@ fn copy_dir(from: &Path, to: &Path) -> AppResult<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chinese_prefix_does_not_panic() {
+        let v = mock_vector("微积分 BC 第 3 单元", 32);
+        assert_eq!(v.len(), 32);
+    }
+}
