@@ -1,100 +1,379 @@
-# APForge
+# APForge — AP 教师本地题库与智能组卷排版桌面工具
 
-APForge is a local macOS (Apple Silicon) desktop application for AP teachers. It imports exam PDFs, scans, and LaTeX files, lets you review and edit extracted items side-by-side with the original page, stores approved questions in a local searchable bank, composes practice exams from natural-language requests, and compiles print-ready Student and Teacher PDFs on-device.
+> 面向 AP 教师与教研人员的 macOS（Apple Silicon）本地桌面应用。将 AP 真题 PDF、扫描件和 LaTeX 试卷自动解析为结构化题库，支持原页对照核对、语义搜题、一句话智能组卷，并在本机一键输出出版级学生卷与教师解析卷 PDF。所有题库、图片与试卷数据完全保存在你的 Mac 本地。
 
-The desktop shell is **Tauri 2**. The UI is **React 19 + TypeScript + Tailwind CSS** in Simplified Chinese (while keeping AP question stems, choices, and answers in their original English). Review math renders with **KaTeX**, compiled PDFs render with **PDF.js**, and the **Rust** host owns SQLite (WAL + FTS5 + `sqlite-vec`), file I/O, macOS Keychain storage, MinerU/LLM/embedding adapters, background cancellable task execution, and LaTeX compilation via bundled **Tectonic 0.15.0**.
+---
 
-Seeded subjects (all 10 localized in Chinese): AP Calculus AB, AP Calculus BC, AP Physics C: Mechanics, AP Physics C: Electricity and Magnetism, AP Physics 1, AP Chemistry, AP Biology, AP United States History, AP English Language, and AP Statistics.
+## 目录
 
-## Workflow
+- [一、APForge 核心工作流与内置科目](#一apforge-核心工作流与内置科目)
+- [二、下载与安装（macOS Apple Silicon）](#二下载与安装macos-apple-silicon)
+- [三、从零开始配置教程（从 MinerU 开始一步步配通）](#三从零开始配置教程从-mineru-开始一步步配通)
+  - [3.1 三种推荐配置方案对比](#31-三种推荐配置方案对比)
+  - [3.2 启动 5 步傻瓜式配置向导](#32-启动-5-步傻瓜式配置向导)
+  - [3.3 第 1 步：配置文档识别服务（MinerU）](#33-第-1-步配置文档识别服务mineru)
+  - [3.4 第 2 步：配置 AI 模型（拆题 / 组卷 / 公式修复）](#34-第-2-步配置-ai-模型拆题--组卷--公式修复)
+  - [3.5 第 3 步：配置智能搜题（Embedding 向量模型）](#35-第-3-步配置智能搜题embedding-向量模型)
+  - [3.6 第 4 步：一键总览检测并保存](#36-第-4-步一键总览检测并保存)
+- [四、完整使用操作教程（四大工作区手把手教学）](#四完整使用操作教程四大工作区手把手教学)
+  - [4.1 导入与核对（Import & Review）](#41-导入与核对import--review)
+  - [4.2 题库（Question Bank）](#42-题库question-bank)
+  - [4.3 组卷与导出（Exam Studio）](#43-组卷与导出exam-studio)
+  - [4.4 历史试卷（Exam History）](#44-历史试卷exam-history)
+- [五、设置窗口进阶选项与本地数据备份](#五设置窗口进阶选项与本地数据备份)
+- [六、快捷键速查表](#六快捷键速查表)
+- [七、常见问题排查（FAQ）](#七常见问题排查faq)
+- [八、开发者构建与测试指南](#八开发者构建与测试指南)
 
-The main window has four workspaces plus a dedicated **Settings & Setup Wizard** window (`⌘,` or via the sidebar footer button):
+---
 
-1. **导入与核对 (Import & Review)** — drag-and-drop or pick a file, monitor the 6-stage background import progress, inspect items side-by-side against the original PDF page, batch-approve clean items or edit LaTeX/metadata, and delete with `⌘Z` undo.
-2. **题库 (Question Bank)** — search approved questions with FTS5 keyword, semantic vector, or hybrid RRF search, filter by subject/type/unit/figures, inspect similar items, rebuild vector embeddings in the background, edit, or add directly to an exam.
-3. **组卷 (Exam Studio)** — describe an exam in Chinese or English (or choose a quick preset), compose via a cancellable 6-stage background task with live progress, reorder/replace/add/remove items, run QA & preview Student/Teacher PDFs, and export to a remembered folder.
-4. **历史试卷 (Exam History)** — browse all generated exams, preview Student/Teacher PDFs, export again, or reopen in Exam Studio.
+## 一、APForge 核心工作流与内置科目
 
-### 5-Step Guided Setup Wizard
+APForge 将复杂的「真题解析 → 建库 → 搜题 → 组卷 → LaTeX 排版」整合成一条顺畅的桌面流水线：
 
-On first launch — and anytime later via **设置 → 启动配置向导** — a 5-step guided setup wizard walks through configuration with live connection testing at every step:
+```mermaid
+flowchart LR
+    A["PDF / 扫描图 / LaTeX 试卷"] --> B["MinerU 视觉 OCR + VLM 解析"]
+    B --> C["AI 模型原子拆题与配图绑定"]
+    C --> D["导入与核对（原页 PDF 对照）"]
+    D --> E["本地题库（SQLite + 语义向量）"]
+    E --> F["一句话智能组卷与拖拽微调"]
+    F --> G["内置 Tectonic 排版导出 PDF"]
+```
 
-1. **选择方式** — choose between zero-config offline demo mode (`先用示例题体验`), local free models (`LM Studio / Ollama`), or cloud/custom APIs.
-2. **文档识别 (MinerU)** — choose MinerU Cloud API v4 or a self-hosted/local MinerU endpoint, with live probe testing.
-3. **AI 模型 (LLM)** — pick from 10 presets (**LM Studio, Ollama, DeepSeek, SiliconFlow, DashScope/百炼, Zhipu/智谱, OpenAI, OpenRouter, Google Gemini, or Custom OpenAI-compatible**) or type any Base URL and model name, plus one-click **拉取可用模型** (`/v1/models` with Ollama `/api/tags` fallback).
-4. **智能搜题 (Embeddings)** — choose built-in offline index (`mock-embed`, 384 dims), share the LLM provider & key, or configure an independent embedding endpoint/model. Arbitrary vector dimensions (e.g., LM Studio `Qwen3-Embedding-4B-GGUF` 2560 dims, `bge-m3` 1024 dims, `text-embedding-3-large` 3072 dims) are auto-detected and synced to `sqlite-vec`.
-5. **检查并开始** — concurrently checks all four services (MinerU, LLM, Embedding, Typeset) with latency reporting before saving.
+- **全中文界面，原汁原味英文试题**：操作界面为简体中文，AP 题干、选项、公式与答案保持原版英文。
+- **出版级 College Board 风格排版**：内置 Tectonic 0.15.0 排版引擎，无需额外安装数 GB 的 MacTeX；自动处理 `$...$`、`$$...$$`、`\(...\)`、`\[...\]` 公式、Markdown/HTML 表格、防跨页断裂与 LaTeX 出错自动修复。
+- **数据隐私与密钥安全**：所有题目、配图与试卷均保存在本机；所有 API 密钥仅保存在 **macOS 系统钥匙串（Keychain）**，绝不写入数据库明文。
+- **内置 10 门 AP 科目**：AP 微积分 AB、AP 微积分 BC、AP 物理 C：力学、AP 物理 C：电磁学、AP 物理 1、AP 化学、AP 生物、AP 美国历史、AP 英语语言、AP 统计学。
 
-### Settings (`⌘,`)
+---
 
-Settings opens in a resizable `780×680` window with four tabs and a top **启动配置向导** CTA:
+## 二、下载与安装（macOS Apple Silicon）
 
-| Pane | What it manages |
+### 系统要求
+
+- **芯片**：Apple Silicon（M1 / M2 / M3 / M4 系列，arm64 架构）
+- **系统版本**：macOS 12.0（Monterey）及以上
+
+### 安装步骤
+
+1. 前往本仓库的 [Releases 页面](https://github.com/patrick091210-arch/ExamHarness/releases)，下载最新版本的 `APForge_<版本号>_aarch64.dmg` 安装包。
+2. 双击打开 `.dmg` 文件，将 `APForge.app` 拖拽到 **应用程序（Applications）** 文件夹中。
+3. **解除 macOS Gatekeeper 拦截（必做一次）**：由于安装包目前采用本地 ad-hoc 签名、尚未经过 Apple 公证，首次打开时系统可能提示「无法打开 APForge，因为无法验证开发者」或「应用已损坏」。打开 macOS 自带的「终端（Terminal）」，粘贴运行下面这行命令并回车：
+
+```bash
+$ xattr -cr /Applications/APForge.app
+```
+
+4. 随后从「应用程序」或「启动台」正常打开 **APForge** 即可。
+
+> **说明**：安装包已自带 **Tectonic 0.15.0** 排版组件以及一套内置 AP 微积分 BC 示例题，安装完即可直接体验排版，无需安装任何外部 LaTeX 环境。
+
+---
+
+## 三、从零开始配置教程（从 MinerU 开始一步步配通）
+
+APForge 协同调用三个可自由搭配的服务来完成全流程：
+
+| 服务模块 | 作用 | 是否必填 |
+| --- | --- | --- |
+| **1. 文档识别（MinerU）** | 把 PDF 真题、扫描图片里的文字、数学公式、表格与配图精准提取出来 | 导入自己的 PDF 时需要；只体验示例题可跳过 |
+| **2. AI 模型（LLM）** | 将解析后的全文拆分成一道道独立的选择题/简答题，并负责智能组卷与 LaTeX 公式自动修复 | 使用真实题库时必填；支持本机免费模型或任意云端 API |
+| **3. 智能搜题（Embedding）** | 为题库生成语义向量，支持按知识点自然语言搜题与推荐相似题 | 可选；不配时使用内置离线索引（384 维），永不报错 |
+
+### 3.1 三种推荐配置方案对比
+
+第一次打开 APForge 时，先按你的需求选一种方案，以后随时可以在设置里自由切换：
+
+| 推荐方案 | 适合人群 | 费用 | 所需准备 |
+| --- | --- | --- | --- |
+| **方案 A：先用示例题体验** | 刚下载想 10 秒看效果的新手 | 完全免费 | 无需任何账号或密钥，自动载入微积分 BC 样题 |
+| **方案 B：MinerU 云端 + 本机免费模型** | 有 16 GB+ 内存 Mac、希望拆题和搜题零 API 费用的老师 | 仅 MinerU 免费/低价额度 | MinerU Token + 本机安装 LM Studio 或 Ollama |
+| **方案 C：MinerU 云端 + 云端 API（最省心、速度最快）** | 任意配置 Mac，希望识别与拆题精度最高 | 按量付费（极低） | MinerU Token + 任意一家云端 API Key（如 DeepSeek / 硅基流动 / 阿里云百炼 / OpenAI 等） |
+
+### 3.2 启动 5 步傻瓜式配置向导
+
+- **首次启动**：打开 APForge 会自动弹出 5 步配置引导向导（`1. 选择方式` → `2. 文档识别` → `3. AI 模型` → `4. 智能搜题` → `5. 检查并开始`）。
+- **随时重新运行向导**：进入主界面后，点击左下角 **「设置与配置向导」**（或按快捷键 `⌘,`），在设置窗口右上角点击蓝色的 **「启动配置向导」** 按钮即可随时重新引导配置。
+
+如果只是想先试用：在第 1 步点选 **「先用示例题体验（免配置）」** → 点击 **「载入示例题并开始体验」**，10 秒后即可进入主界面。如果要导入你自己的真题 PDF，请选择 **「连接本机免费模型」** 或 **「连接云端 API 或自定义接口」**，进入下面的详细配置步骤。
+
+---
+
+### 3.3 第 1 步：配置文档识别服务（MinerU）
+
+> APForge 已在底层为 MinerU 强制启用 **视觉 OCR + VLM 模型 + 公式识别 + 表格识别（`is_ocr=true`, `model_version=vlm`）**，即使遇到 College Board AP Classroom 导出的无文本层矢量公式 PDF，也能完整识别短数学选项（如 `2x`、`3`、`6`）与复杂表格。
+
+#### 方式一：使用 MinerU 官方云端 API（推荐，99% 用户首选）
+
+1. 在浏览器打开 [MinerU 官网（mineru.net）](https://mineru.net/) 并注册/登录账号。
+2. 登录后进入控制台的 **API 管理 / Token 管理** 页面，申请创建一个新的 **API Token** 并复制保存（注意 Token 的有效期，过期后需重新生成并更新）。
+3. 回到 APForge 向导的「第 2 步：配置文档识别服务（MinerU）」：
+   - **识别方式**：选择 **「MinerU 官方云端（推荐）」**。
+   - **服务地址（API Endpoint）**：保持默认的 `https://mineru.net`。
+   - **API 密钥**：粘贴刚刚复制的 MinerU API Token。
+4. 点击 **「测试文档识别连接」**：
+   - 看到绿灯 **`● 文档识别服务已连接。（xxx ms）`** 即配置成功。
+   - 若出现黄灯提示密钥不正确，请检查是否复制了多余空格或 Token 已过期。
+5. 点击 **「下一步：配置 AI 模型 →」**。
+
+#### 方式二：使用本机或自建 MinerU 服务（高级用户）
+
+如果你已在本地或局域网 GPU 服务器部署了 MinerU API 服务（如 `mineru-api`）：
+
+1. 识别方式选择 **「本机 / 自建 MinerU 接口」**。
+2. 服务地址填写你的接口地址（例如 `http://127.0.0.1:8000` 或内网 IP，软件会自动适配 `/v1/file_parse` 与 `/file_parse`）。
+3. 若自建服务没有鉴权，**API 密钥留空即可**。
+4. 点击 **「测试文档识别连接」** 确认连通后进入下一步。
+
+---
+
+### 3.4 第 2 步：配置 AI 模型（拆题 / 组卷 / 公式修复）
+
+APForge 支持 **所有 OpenAI 兼容接口**，内置 10 套快捷预设，也允许完全自由填写任意中转站、OneAPI、vLLM、LiteLLM 或校园网关地址（自动处理末尾是否带 `/v1`，不会出现 `/v1/v1` 拼接错误）。
+
+#### 内置 10 大服务商预设速查表
+
+| 服务商预设 | 类型 | 默认接口地址（Base URL） | 推荐对话模型 | 是否需要 API Key |
+| --- | --- | --- | --- | --- |
+| **LM Studio（本机）** | 本机免费 | `http://127.0.0.1:1234/v1` | `local-model`（建议点击拉取选中） | 否（留空） |
+| **Ollama（本机）** | 本机免费 | `http://127.0.0.1:11434/v1` | `qwen2.5` | 否（留空） |
+| **DeepSeek 深度求索** | 国内直连 | `https://api.deepseek.com/v1` | `deepseek-chat` | 是（`platform.deepseek.com`） |
+| **SiliconFlow 硅基流动** | 国内直连 | `https://api.siliconflow.cn/v1` | `Qwen/Qwen2.5-72B-Instruct` | 是（`cloud.siliconflow.cn`） |
+| **阿里云百炼（通义千问）** | 国内直连 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | 是（百炼控制台） |
+| **智谱清言 BigModel** | 国内直连 | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` | 是（`open.bigmodel.cn`） |
+| **OpenAI 官方** | 国际云端 | `https://api.openai.com/v1` | `gpt-4o-mini` | 是（`platform.openai.com`） |
+| **OpenRouter 聚合平台** | 多模型聚合 | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini` | 是（`openrouter.ai/keys`） |
+| **Google Gemini（兼容接口）** | 国际云端 | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash` | 是（Google AI Studio） |
+| **自定义 OpenAI 兼容接口** | 完全自由 | 手动填写任意 Base URL | 手动填写或一键拉取 | 视服务商要求（内网免密可留空） |
+
+#### 配置操作（以最常用的 3 种场景为例）
+
+- **场景 A：连接云端 API（以 DeepSeek / 硅基流动 / OpenAI 为例）**
+  1. 在「服务商快捷预设」下拉框中选择对应的服务商（地址与默认模型会自动填好）。
+  2. 在「API 密钥」框中粘贴你在该平台申请的 API Key（通常以 `sk-` 开头）。
+  3. 点击模型名称右侧的 **「拉取可用模型」**，下方会列出账号下所有可用模型芯片，直接点击你想用的模型（或手动输入任意模型名）。
+  4. 点击 **「测试 AI 模型连接」**，确认出现绿灯 **`● AI 服务已连接，已确认模型“xxx”可用`** 后进入下一步。
+
+- **场景 B：连接本机 LM Studio（零费用、隐私不出电脑）**
+  1. 打开 [LM Studio](https://lmstudio.ai/)，下载并加载一个支持结构化输出的模型（推荐 `Qwen2.5-14B-Instruct` 或 `Qwen3-8B` 以上）。
+  2. 切换到 LM Studio 左侧的 **Developer（开发者 / Local Server）** 页面，点击 **Start Server** 启动本地服务器（默认监听 `http://127.0.0.1:1234`）。
+  3. 回到 APForge，预设选 **「LM Studio（本机）」**，密钥留空，点击 **「拉取可用模型」**，直接点击刚加载的模型名称。
+  4. 点击 **「测试 AI 模型连接」**，确认绿灯后进入下一步。
+
+- **场景 C：连接本机 Ollama**
+  1. 在终端拉取模型并确保 Ollama 正在运行：
+     ```bash
+     $ ollama pull qwen2.5
+     ```
+  2. 在 APForge 预设选 **「Ollama（本机）」**，密钥留空，点击 **「拉取可用模型」**（自动兼容 Ollama `/api/tags`），点选模型并测试连接。
+
+---
+
+### 3.5 第 3 步：配置智能搜题（Embedding 向量模型）
+
+智能搜题用于「题库」里的语义搜索和「相似题目」推荐。APForge 支持 **任意维度向量模型自动探测**（无需手动指定维度），提供 3 种策略：
+
+1. **内置离线索引（最稳，新手推荐）**
+   - 直接选中「内置离线索引（最稳）」，模型为 `mock-embed`（384 维）。
+   - 无需联网、不消耗 Token、永不报错，仍可配合关键词（FTS5）完成精准检索。
+2. **与 AI 模型同一服务（一站配齐）**
+   - 适用于 **LM Studio、Ollama、SiliconFlow 硅基流动、阿里云百炼、OpenAI** 等同时提供对话与向量模型的服务商。
+   - **免重复填密钥**：当向量接口与 AI 模型地址一致且未单独填写向量密钥时，APForge 会自动复用已保存的 AI 密钥。
+   - 例如：在 LM Studio 中同时加载 `Qwen3-Embedding-4B-GGUF`，点 **「拉取向量模型」**（向量模型会带 `★` 自动置前），选中后点 **「测试智能搜题（实测向量维度）」**，即可看到绿灯提示 **`实测返回 2560 维向量`**。
+3. **单独配置向量服务（混搭最强组合）**
+   - 例如：AI 拆题用云端 **DeepSeek**（DeepSeek 不提供 Embedding），而智能搜题单独指向本机 **LM Studio**（`text-embedding-qwen3-embedding-4b`）或 **Ollama**（`bge-m3` / `nomic-embed-text`），或云端 **硅基流动**（`BAAI/bge-m3`）。
+   - 填好向量地址、密钥（本机留空）和模型名后，点击 **「测试智能搜题（实测向量维度）」** 确认绿灯即可。
+
+> **重要提示**：如果你是在已有题库后再切换了向量模型，保存配置后请到 **「题库」右上角点击「重建索引」**（或到「设置 → 排版与存储 → 重建搜索索引」），后台会以 3 阶段进度条为全部已入库题目重新生成新维度的搜索向量。
+
+---
+
+### 3.6 第 4 步：一键总览检测并保存
+
+进入第 5 步「核对服务状态并开始使用」后，向导会自动**并发检测**全部 4 项服务：
+
+- **● 绿灯**：服务连通、配置正确，立即可用。
+- **▲ 黄灯**：服务可访问，但缺少密钥、密钥错误或指定模型名未出现在列表中；点右侧 **「修改」** 可直接跳回对应步骤修正。
+- **✕ 红灯**：连不上服务（如本机 LM Studio/Ollama 尚未启动，或网络/地址填错）；点 **「修改」** 调整后可点 **「全部重新检测」**。
+
+确认无误后点击 **「保存配置并开始使用」**，密钥会安全存入 macOS 钥匙串，立刻进入主工作区。
+
+---
+
+## 四、完整使用操作教程（四大工作区手把手教学）
+
+主界面左侧栏包含 4 个工作区（外加底部「设置与配置向导」快捷按钮），顶部工具栏自带全局搜索框、详情栏开关和实时任务进度胶囊。
+
+### 4.1 导入与核对（Import & Review）
+
+1. **导入试卷文件**：
+   - 将 PDF、扫描图片（JPG / PNG / WebP / TIFF）、LaTeX（`.tex`）或 CSV 文件**直接拖入窗口**，或点击顶部 **「导入试卷…」**（快捷键 `⌘I`）。
+   - 屏幕会弹出 **6 阶段实时进度面板**（`上传 → 识别 → 配图 → 拆题 → 索引 → 完成`）。你可以点 **「在后台运行」** 继续处理别的题库，进度会收缩到顶部胶囊与 macOS Dock 图标；如需中止可随时点 **「取消」**（`⌘.`）。
+2. **认识三栏核对界面**：
+   - **左栏（导入队列）**：顶部按质量自动分类并支持一键筛选：
+     - **`● 正常`**：题干、全部选项、答案、单元与配图均完整。
+     - **`▲ 建议核对`**：缺答案、缺单元、图片偏模糊，或系统检测到**选项/题干内容缺失**（如 OCR 遗漏了某项）。
+     - **`✕ 图片异常`**：配图文件缺失，必须补全或移除无效图片引用后才能入库。
+   - **中栏（实时预览与编辑）**：上方显示 KaTeX 渲染后的题干、公式、表格与选项，直接点选单选框即可快速设定/修改正确答案；若检测到选项缺失，会出现醒目提示和一键 **「展开补全选项」** 按钮；点 **「编辑公式源码」** 可边改 Markdown/LaTeX 边看实时预览。
+   - **右栏（原页对照）**：直接展示你导入的原始 PDF 页面，方便逐字逐图核对公式、表格和选项，不用来回切窗口找原文件。
+3. **高效入库与撤销删除**：
+   - 核对无误的题目可以点击左栏顶部的 **「一键通过 N 道正常题并入库」** 批量入库（系统会自动跳过含缺失选项、缺答案或异常图片的题目，绝不误放行）。
+   - 单题核对完成后点 **「通过并入库」**；若某道题或整次导入不需要，点 **「删除」** 后如后悔，按 **`⌘Z`** 即可立即撤销并恢复题目、试卷关联与搜索向量。
+
+---
+
+### 4.2 题库（Question Bank）
+
+所有通过核对的题目都会保存在这里，供长期复用：
+
+1. **自然语言智能搜题**：直接在顶部大搜索框输入你想找的题，例如：
+   - `求导的实际意义`
+   - `带图的简答题`
+   - `第 6 单元积分应用`
+   - `slope field Euler method`
+   搜索框下方会实时显示检索进度条与命中题数。
+2. **组合筛选与排序**：用科目（全中文科目名）、题型（选择题 / 简答题）、单元、「有配图」筛选芯片快速收敛范围，点击表头（题干 / 题型 / 单元 / 难度）可升降序排序。
+3. **查看相似题与编辑**：点击任意一行，右侧详情栏会显示完整题干、配图、表格、答案与解析，并在底部自动推荐向量距离最近的 **「相似题目」**（零网络延迟）。你可以直接点 **「编辑」** 修正题目，或点 **「加入试卷」** 将它直接送入组卷工作区。
+4. **重建索引**：切换了新的 Embedding 向量模型后，点击搜索框右侧的 **「重建索引」** 即可在后台刷新全部题目的向量索引。
+
+---
+
+### 4.3 组卷与导出（Exam Studio）
+
+1. **提出组卷要求（3 种方式任意组合）**：
+   - **方式 A（最快）**：点击左上角场景预设芯片（如「单元小测 15 分钟」「期中模拟 45 分钟」「全真模拟」「错题巩固」）。
+   - **方式 B（最自然）**：在文本框里用一句话描述需求，例如：`微积分 BC 第 3 单元，4 道选择题、2 道简答题，45 分钟，中等难度，要有图`。下方的题数、单元、时长与难度控件会自动同步解析你的中文描述。
+   - **方式 C（精细控制）**：手动调整科目、单元、选择题数量、简答题数量、难度（1–5）、时长，以及「包含带图的题」「不用最近两年的真题」开关。
+2. **生成试卷与自动排版**：
+   - 点击 **「生成试卷」**，弹出 **6 阶段后台任务面板**（`理解 → 检索 → 平衡 → 校验 → 排版 → 完成`），自动从题库挑题（共享材料题组会自动保持完整不被拆散）、执行排版前 QA 检查并用 Tectonic 编译高清 PDF。
+   - 如果某道题存在空选项、缺答案或坏图，QA 会在检查阶段明确提示具体题号并标红，防止导出残缺考卷。
+   - 如果 LaTeX 公式编译遇到语法错误，系统会自动调用 AI 修复（最多重试 3 次），修复成功后会在摘要和详情栏提供 **「查看改动」** 改前/改后对比窗口。
+3. **精修试卷题目**：
+   - 在中间题目列表中，可以**直接鼠标拖拽题目上下排序**，或使用顶部的 **「上移 / 下移」「换一道类似题（支持一键撤销）」「换一道更难的」「移出试卷」**，也可通过底部下拉框 **「从题库添加…」** 补题。
+   - 调整题目约 1.5 秒后，右侧会自动重新排版预览（可在设置中关闭自动重排，改用 `⌘R` 手动触发）。
+4. **预览与导出出版级 PDF**：
+   - 右侧预览区支持一键切换 **「学生卷」** 与 **「解析卷」**，支持逐页翻阅与缩放。
+   - 点击 **「导出 PDF」**：首次导出时会弹出文件夹选择器并**自动记住为默认导出文件夹**；此后再次点「导出 PDF」会直接一键导出（如需换目录，点击旁边的 **「另存到文件夹…」**）。
+   - 每次导出会在目标文件夹中同时生成 3 份文件：
+     - `学生卷.pdf`：正式考试版（含 Name/Date/Score 栏、Instructions 框、零跨页断裂题目、居中数据表与清晰配图）。
+     - `解析卷.pdf`：教师版（含每题行内答案标徽、末尾快速答案对照表与完整评分解析）。
+     - `试卷源码.zip`：包含最终通过编译（含自动修复后）的 `student.tex`、`teacher.tex` 与全部配图，方便用 Overleaf 或本地 TeX 做二次定制。
+
+---
+
+### 4.4 历史试卷（Exam History）
+
+- 自动按最新修改时间列出你生成过的所有试卷及排版状态（`可导出` / `草稿` / `排版未完成`）。
+- 点击任意一行即可在中间快速预览学生卷/解析卷 PDF。
+- 右侧详情栏支持直接 **「导出 PDF」**、**「另存到…」**，或点击 **「在组卷中打开」** 回到组卷工作区继续增删换题。
+- 关闭软件后再次打开，APForge 会自动恢复你上次停留的工作区和正在编辑的试卷。
+
+---
+
+## 五、设置窗口进阶选项与本地数据备份
+
+按 `⌘,` 或点击左下角「设置与配置向导」打开设置窗口，共有 4 个分页：
+
+| 设置分页 | 可调整的内容 |
 | --- | --- |
-| 连接状态 | Live concurrent health check of MinerU, AI Model, Embeddings, and Typeset engine |
-| 模型与接口 | Adapter mode (Live / Mock), MinerU mode/endpoint/key, LLM presets/Base URL/model discovery/key, Embedding presets/Base URL/arbitrary model/auto-detected dimensions/key, per-service live test buttons |
-| 排版与存储 | Default subject, remembered default export folder picker, library folder path (Reveal in Finder), background one-click vector reindexing |
-| 高级选项 | Search mode (Hybrid / Keyword / Semantic), 1.5s auto-compile preview toggle, compile engine (`auto` / `tectonic` / `xelatex` / `pdflatex`), compile timeout (5–600s) |
+| **连接状态** | 一键并发检测全部 4 项服务状态；点击右上角「启动配置向导」随时重走 5 步向导 |
+| **模型与接口** | 切换「我的服务 / 示例题模式」；自由编辑 MinerU、AI 模型、向量模型的预设、Base URL、模型名与密钥；每张卡片均可独立实测连通性、延迟和向量维度 |
+| **排版与存储** | 设置默认科目；修改或清除默认导出文件夹；一键「在访达中显示」本地题库目录；后台一键「重建搜索索引」 |
+| **高级选项** | 切换搜题模式（智能混合 / 仅关键词 / 仅语义向量）；开关「调整题目 1.5 秒后自动重新排版预览」；切换排版引擎（自动 / 内置 Tectonic / 系统 XeLaTeX / 系统 pdflatex）；设置单次排版超时时间（5–600 秒） |
 
-API keys are stored exclusively in the OS credential store (**macOS Keychain**, service `app.apforge.desktop`, with in-process caching to avoid repeated IPC prompts). SQLite stores only a boolean reference, never raw secrets.
+### 本地题库位置与备份
 
-## Concurrency & Progress UX
+- **默认目录**：`~/Library/Application Support/APForge`
+- **目录结构**：
+  - `library.sqlite`：核心题库、试卷与向量索引数据库（SQLite WAL 模式）
+  - `assets/questions/`：所有题目的配图文件
+  - `imports/`：每次导入保留的原始 PDF 与 MinerU 解析结果
+  - `previews/` 与 `exports/`：编译预览与导出归档
+- **备份或迁移到新 Mac**：关闭 APForge 后，直接完整复制整个 `APForge` 文件夹即可；如需自定义存放目录，启动前设置环境变量 `APFORGE_LIBRARY=/你的路径`。
 
-- All database, Keychain, filesystem, network, and compilation commands execute off the main thread (`spawn_blocking` + SQLite WAL + 10s `busy_timeout`), using short-lived connections for long I/O so tab switches, searches, and previews never freeze.
-- Long-running workflows (Import & Parse, Exam Compose & Compile, PDF Export, Vector Reindex) run as cancellable background tasks with unified multi-stage progress panels, a top-bar progress capsule, macOS Dock progress indicator, and actionable recovery prompts.
-- All interactive operations (PDF decoding/rendering, batch approval, search, similar-item lookup, connection testing, model discovery) show inline progress indicators, and destructive actions use non-blocking confirmation dialogs with `⌘Z` undo.
+---
 
-## Local Library
+## 六、快捷键速查表
 
-Stored in the OS application data directory (override with `APFORGE_LIBRARY`):
-
-- macOS: `~/Library/Application Support/APForge`
-- Contains `library.sqlite` (WAL), `assets/questions/`, `imports/`, `compiles/`, `previews/`, `exports/`, and `templates/`.
-- Workspace tab and last opened exam ID are automatically persisted and restored on relaunch.
-
-## Compile & Export
-
-- Prefers the bundled **Tectonic 0.15.0** sidecar (`src-tauri/binaries/tectonic-aarch64-apple-darwin`), with optional fallback to system `pdflatex` or `xelatex`.
-- Automatic LaTeX repair retries up to 3 times on compile errors and shows a before/after diff sheet.
-- Export writes `学生卷.pdf`, `解析卷.pdf`, and `试卷源码.zip` (preserving repaired `.tex` sources and figures) to the chosen or remembered export directory.
-
-## Develop
-
-Requires Node.js (v20+), npm, and a Rust toolchain on Apple Silicon macOS:
-
-```bash
-npm install
-bash scripts/fetch-tectonic.sh
-npm run tauri dev
-```
-
-## Test
-
-```bash
-bash scripts/fetch-tectonic.sh
-npm test
-```
-
-- **Frontend (`npm run test:frontend`)**: `tsc --noEmit` + Node unit tests (`src/providers.test.ts`).
-- **Rust (`npm run test:rust`)**: 73+ unit & regression tests covering SQLite WAL concurrency, migrations, MinerU/LLM/embedding adapters, dynamic embedding dimensions, model discovery, QA & LaTeX escaping, compose/compile/export, soft-delete undo, and task progress invariants.
-
-## Build Apple Silicon `.app` and `.dmg`
-
-```bash
-bash scripts/package-macos.sh
-```
-
-## Keyboard Shortcuts
-
-| Shortcut | Action |
+| 快捷键 | 功能 |
 | --- | --- |
-| `⌘I` | 导入试卷… (Import) |
-| `⌘K` | 聚焦搜索 (Focus search) |
-| `⌘F` | 在当前页查找 (Find in view) |
-| `⌘N` | 新建试卷 (New exam) |
-| `⌘R` | 生成预览 (Compile preview) |
-| `⌘Z` | 撤销删除 (Undo delete) |
-| `⌘,` | 设置与配置向导 (Settings) |
-| `⌘⌥I` | 显示/隐藏详情栏 (Toggle inspector) |
-| `⌘.` | 取消当前后台任务 (Cancel active task) |
-| `⌘⇧/` | APForge 帮助 (Help) |
+| `⌘I` | 导入试卷文件… |
+| `⌘K` | 聚焦搜索框 |
+| `⌘F` | 在当前页面查找 |
+| `⌘N` | 新建空白试卷 |
+| `⌘R` | 立即生成/刷新 PDF 预览 |
+| `⌘Z` | 撤销刚删除的题目或整次导入 |
+| `⌘,` | 打开设置与配置向导窗口 |
+| `⌘⌥I` | 显示或隐藏右侧详情栏 |
+| `⌘.` | 取消正在运行的后台任务 |
+| `⌘+` / `⌘-` / `⌘0` | 放大 / 缩小 / 重置界面缩放比例 |
+| `⌘⇧/` | 打开快捷键帮助面板 |
+
+---
+
+## 七、常见问题排查（FAQ）
+
+### 1. 打开软件提示「已损坏，无法打开」或「无法验证开发者」？
+因为软件目前未购买 Apple Developer ID 公证证书。在终端执行一次：
+```bash
+$ xattr -cr /Applications/APForge.app
+```
+再重新打开即可（注意命令路径与你实际拖入的应用程序位置一致）。
+
+### 2. 测试连接或导入时提示「LM Studio 没有运行」或「Ollama 没有运行」？
+- **LM Studio**：请确认软件已打开，不仅下载了模型，还要进入左侧 **Developer / Local Server** 页面点击 **Start Server**，并且顶部已加载模型（默认端口 `1234`）。
+- **Ollama**：请确认顶部状态栏有 Ollama 图标在运行，且已通过 `ollama pull <模型名>` 下载过对应模型（默认端口 `11434`）。
+
+### 3. MinerU 导入提示密钥无效、401/403 或识别卡住超时？
+- 到 [mineru.net](https://mineru.net/) 检查 API Token 是否已过期，重新生成后在「设置 → 模型与接口 → 文档识别服务」中保存新密钥并点「测试连接」。
+- 若导入页数非常多（如 50 页以上）导致单次等待超过 5 分钟，进度面板会给出 **「继续等待」** 按钮，点击即可延长等待而不会丢弃云端解析任务。
+
+### 4. 为什么某道题在核对页标为「▲ 建议核对（选项 X 内容缺失）」或在组卷排版前被拦截？
+当原始 PDF 扫描极度模糊、页面被裁切或矢量符号识别不完整时，APForge 会自动拦下空白选项或 `[missing in source]` 占位符，防止印出空白选项的考卷。只需在「导入与核对」或「题库」中打开该题，点击 **「展开补全选项」** 对照右侧原页 PDF 填好缺失文字并保存，即可正常入库和排版。
+
+### 5. 切换了新的向量模型（如换用 `Qwen3-Embedding-4B`）后，搜题搜不到以前的题？
+不同向量模型的向量维度和语义空间互不兼容。切换向量模型后，前往 **「题库」点击搜索框旁的「重建索引」**（或「设置 → 排版与存储 → 重建搜索索引」），等 3 阶段进度完成后即可全库生效。
+
+### 6. 误删了题目或整次导入怎么办？
+APForge 所有删除均为软删除。删除后立即按 **`⌘Z`** 即可原样恢复题目、所属试卷关联以及搜索向量。
+
+---
+
+## 八、开发者构建与测试指南
+
+> 仅在你需要从源码运行、二次开发或自行打包 `.dmg` 时需要此节。普通用户直接下载 Release 中的 `.dmg` 安装即可。
+
+### 环境要求
+
+- macOS Apple Silicon（arm64）
+- Node.js 20+ 与 npm
+- Rust 工具链（`rustc` / `cargo`）
+
+### 本地开发运行
+
+```bash
+$ npm install
+$ bash scripts/fetch-tectonic.sh
+$ npm run tauri dev
+```
+
+`scripts/fetch-tectonic.sh` 会自动下载 Apple Silicon 版 Tectonic 0.15.0 至 `src-tauri/binaries/`。由于应用依赖 Rust 后端与本地 SQLite，请使用 `npm run tauri dev` 启动完整桌面端（纯浏览器访问 Vite 端口无法调用后端命令）。
+
+### 运行全套自动化测试
+
+```bash
+$ bash scripts/fetch-tectonic.sh
+$ npm test
+```
+
+- **前端测试（`npm run test:frontend`）**：`tsc --noEmit` 类型检查 + `tests/frontend.test.ts`（Node 原生单元测试）。
+- **Rust 后端测试（`npm run test:rust`）**：78 项单元测试与回归测试，覆盖 SQLite WAL 并发、迁移、MinerU OCR+VLM 参数、动态向量维度、模型拉取、公式/表格 LaTeX 渲染、空选项 QA 拦截、真实 Tectonic PDF 编译、软删除撤销与任务状态机。
+
+### 打包 Apple Silicon `.app` 与 `.dmg`
+
+```bash
+$ bash scripts/package-macos.sh
+```
+
+构建完成后脚本会自动校验 `APForge.app`、`.dmg`、内置 Tectonic 0.15.0 侧车程序与 Mock 样例，并输出各产物的路径与体积。
