@@ -1084,3 +1084,272 @@ fn reindex_task_emits_progress_and_updates_vectors() {
     let lib = Library::open(dir.path()).unwrap();
     assert_eq!(lib.embedding_count().unwrap(), 2);
 }
+
+#[test]
+fn latex_renders_paren_bracket_math_markdown_and_html_tables_and_strips_leading_nums() {
+    let (_dir, lib, _secrets) = open_temp_lib();
+    let sid = lib.subject_id_for_code("CALC_BC").unwrap();
+    let exam_id = lib
+        .create_exam("AP Calculus BC Practice Exam", Some(sid), "mixed", Some(45), None, None)
+        .unwrap();
+    let exam = lib.load_exam(exam_id).unwrap();
+
+    // 1. `\(...\)` and `\[...\]` math delimiters must NOT be escaped as textbackslash
+    let q1 = crate::latex::markdown_to_latex(
+        r"A slope field for \(\frac{dy}{dx}=x+y\) is shown. Let \(y=f(x)\) with \[ \int_1^2 x f''(x)\,dx \].",
+        &exam,
+    );
+    assert!(q1.contains(r"\(\frac{dy}{dx}=x+y\)"), "{q1}");
+    assert!(q1.contains(r"\(y=f(x)\)"), "{q1}");
+    assert!(q1.contains(r"\[ \int_1^2 x f''(x)\,dx \]"), "{q1}");
+    assert!(!q1.contains("textbackslash"), "{q1}");
+
+    // 2. Multi-line Markdown pipe table
+    let md_tbl = crate::latex::markdown_to_latex(
+        "| \\(x\\) | 1 | 2 | 3 | 4 |\n|---|---|---|---|---|\n| \\(f(x)\\) | -2 | 1 | 6 | 3 |\n| \\(f'(x)\\) | 2 | 4 | -1 | -4 |",
+        &exam,
+    );
+    assert!(md_tbl.contains(r"\begin{tabular}{|c|c|c|c|c|}"), "{md_tbl}");
+    assert!(md_tbl.contains(r"\rowcolor{apTableHeader} \(x\) & 1 & 2 & 3 & 4 \\"), "{md_tbl}");
+    assert!(md_tbl.contains(r"\(f(x)\) & $-2$ & 1 & 6 & 3 \\"), "{md_tbl}");
+    assert!(md_tbl.contains(r"\(f'(x)\) & 2 & 4 & $-1$ & $-4$ \\"), "{md_tbl}");
+
+    // 3. Collapsed single-line Markdown pipe table (exact pattern from user's Q6 PDF)
+    let collapsed = crate::latex::markdown_to_latex(
+        "| \\(x\\) | 1 | 2 | 3 | 4 | |---|---|---|---|---| | \\(f(x)\\) | -2 | 1 | 6 | 3 | | \\(f'(x)\\) | 2 | 4 | -1 | -4 |",
+        &exam,
+    );
+    assert!(collapsed.contains(r"\begin{tabular}{|c|c|c|c|c|}"), "{collapsed}");
+    assert!(collapsed.contains(r"\(f'(x)\) & 2 & 4 & $-1$ & $-4$ \\"), "{collapsed}");
+    assert!(!collapsed.contains("textbackslash"), "{collapsed}");
+
+    // 4. HTML table from MinerU v4
+    let html_tbl = crate::latex::markdown_to_latex(
+        "<table><tr><th>$x$</th><th>0</th><th>2</th></tr><tr><td>$g(x)$</td><td>-3</td><td>5</td></tr></table>",
+        &exam,
+    );
+    assert!(html_tbl.contains(r"\begin{tabular}{|c|c|c|}"), "{html_tbl}");
+    assert!(html_tbl.contains(r"$g(x)$ & $-3$ & 5 \\"), "{html_tbl}");
+
+    // 5. Strip duplicate leading source question number without breaking decimals
+    assert_eq!(
+        crate::latex::strip_leading_question_number("88. The function \\(f\\) has a continuous derivative."),
+        "The function \\(f\\) has a continuous derivative."
+    );
+    assert_eq!(
+        crate::latex::strip_leading_question_number("2.5 meters per second"),
+        "2.5 meters per second"
+    );
+}
+
+#[test]
+fn real_exam_with_paren_math_and_table_compiles_cleanly_via_tectonic() {
+    let (_dir, lib, secrets) = open_temp_lib();
+    let import_id = lib.create_import("calc-bc-real", "pdf").unwrap();
+    let sid = lib.subject_id_for_code("CALC_BC").unwrap();
+
+    // Create a realistic square 800x800 slope-field-like PNG figure for Q1 stimulus
+    let fig_dir = lib.root.join("assets").join("questions").join("stim-slope");
+    std::fs::create_dir_all(&fig_dir).unwrap();
+    let fig_rel = "assets/questions/stim-slope/slope.png";
+    let fig_abs = lib.root.join(fig_rel);
+    let mut img = image::RgbImage::from_pixel(800, 800, image::Rgb([255, 255, 255]));
+    for p in 40..760 {
+        img.put_pixel(400, p, image::Rgb([40, 40, 40]));
+        img.put_pixel(p, 400, image::Rgb([40, 40, 40]));
+    }
+    for gx in 1..10 {
+        for gy in 1..10 {
+            let cx = gx * 80;
+            let cy = gy * 80;
+            for d in -14i32..=14 {
+                let x = (cx as i32 + d).clamp(0, 799) as u32;
+                let y = (cy as i32 - d / 2).clamp(0, 799) as u32;
+                img.put_pixel(x, y, image::Rgb([30, 58, 95]));
+            }
+        }
+    }
+    img.save(&fig_abs).unwrap();
+
+    let stim1_id = lib
+        .insert_stimulus(
+            sid,
+            Some(r"Slope field for \(\frac{dy}{dx} = x + y\)"),
+            "A slope field for \\(\\frac{dy}{dx}=x+y\\) is shown.\n\n![Slope field](placeholder)",
+            Some("stim-slope"),
+            import_id,
+        )
+        .unwrap();
+    let fig_id = lib
+        .upsert_image("slope-sha", fig_rel, "image/png", Some(800), Some(800), Some("Slope field"))
+        .unwrap();
+    lib.link_stimulus_image(stim1_id, fig_id, 0).unwrap();
+    lib.conn
+        .execute(
+            "UPDATE stimulus_groups SET body_md = ?1 WHERE id = ?2",
+            rusqlite::params![
+                format!(
+                    "A slope field for \\(\\frac{{dy}}{{dx}}=x+y\\) is shown.\n\n![Slope field](apforge://image/{fig_id})"
+                ),
+                stim1_id
+            ],
+        )
+        .unwrap();
+
+    let stim6_id = lib
+        .insert_stimulus(
+            sid,
+            Some("Stimulus"),
+            "| \\(x\\) | 1 | 2 | 3 | 4 | |---|---|---|---|---| | \\(f(x)\\) | -2 | 1 | 6 | 3 | | \\(f’(x)\\) | 2 | 4 | -1 | -4 |",
+            Some("stim-tbl"),
+            import_id,
+        )
+        .unwrap();
+
+    let specs: Vec<(Option<i64>, &str, Vec<(&str, &str)>, &str, &str)> = vec![
+        (
+            Some(stim1_id),
+            r"A slope field for the differential equation \(\frac{dy}{dx}=x+y\) is shown. The point is indicated in the figure. Let \(y=f(x)\) be the solution to the differential equation with initial condition \(f(2)=-1\). If \(f(3)\) is approximated by using Euler's method with two steps of equal size starting at \(x=2\), which of the following statements is true?",
+            vec![
+                ("A", r"\(f(3)\approx \frac{1}{2}\), and this value is an underapproximation of \(f(3)\)."),
+                ("B", r"\(f(3)\approx \frac{1}{2}\), and this value is an overapproximation of \(f(3)\)."),
+                ("C", r"\(f(3)\approx 0\), and this value is an underapproximation of \(f(3)\)."),
+                ("D", r"\(f(3)\approx 0\), and this value is an overapproximation of \(f(3)\)."),
+            ],
+            "A",
+            r"Using Euler's method with \(\Delta x = 0.5\): \(f(2.5)\approx -1 + 0.5(1) = -0.5\), then \(f(3)\approx -0.5 + 0.5(2) = 0.5\). Since \(\frac{d^2y}{dx^2}=1+x+y > 0\), the curve is concave up, giving an underapproximation.",
+        ),
+        (
+            None,
+            r"The number of students in a cafeteria is modeled by the function $P$ that satisfies the logistic differential equation $\frac{dP}{dt} = \frac{1}{2000}P(200 - P)$, where $t$ is the time in seconds and $P(0) = 25$. What is the greatest rate of change, in students per second, of the number of students in the cafeteria?",
+            vec![("A", "5"), ("B", "25"), ("C", "100"), ("D", "200")],
+            "A",
+            r"Maximum rate occurs at half the carrying capacity $P = 100$: $\frac{1}{2000}(100)(100) = 5$.",
+        ),
+        (
+            None,
+            r"The function $N$ satisfies the logistic differential equation $\frac{dN}{dt} = \frac{N}{10}\left(1 - \frac{N}{850}\right)$, where $N(0) = 105$. Which of the following statements is false?",
+            vec![
+                ("A", r"$\lim_{t\to\infty} N(t) = 850$"),
+                ("B", r"$\frac{dN}{dt}$ has a maximum value when $N = 105$"),
+                ("C", r"$\frac{d^2N}{dt^2} = 0$ when $N = 425$"),
+                ("D", r"When $N > 425$, $\frac{dN}{dt} > 0$ and $\frac{d^2N}{dt^2} < 0$"),
+            ],
+            "B",
+            r"The maximum growth rate occurs at $N = \frac{850}{2} = 425$, not $N = 105$.",
+        ),
+        (
+            None,
+            r"Let $y = f(x)$ be the solution to the differential equation $\frac{dy}{dx} = x - y$ with initial condition $f(2) = 8$. What is the approximation for $f(3)$ obtained by using Euler's method with two steps of equal length, starting at $x = 2$?",
+            vec![("A", "$2$"), ("B", r"$\frac{5}{2}$"), ("C", r"$\frac{15}{4}$"), ("D", r"$\frac{61}{4}$")],
+            "C",
+            r"With $\Delta x = 0.5$: $f(2.5) \approx 8 + 0.5(2-8) = 5$, then $f(3) \approx 5 + 0.5(2.5-5) = \frac{15}{4}$.",
+        ),
+        (
+            None,
+            r"If $\int_1^x f(t)\,dt = \frac{20x}{\sqrt{4x^2+21}} - 4$, then $\int_1^\infty f(t)\,dt$ is",
+            vec![("A", "$6$"), ("B", "$1$"), ("C", "$-3$"), ("D", "$-4$"), ("E", "divergent")],
+            "A",
+            r"Taking $\lim_{x\to\infty} \frac{20x}{\sqrt{4x^2+21}} - 4 = \frac{20}{2} - 4 = 6$.",
+        ),
+        (
+            Some(stim6_id),
+            r"88. The function \(f\) has a continuous second derivative. The table above gives values of \(f\) and its derivative, \(f’\), at selected values of \(x\). What is the value of \(\int_1^2 x f”(x)\,dx\)?",
+            vec![("A", "3"), ("B", "4"), ("C", "7"), ("D", "9")],
+            "A",
+            r"Integrate by parts with \(u=x\), \(dv=f''(x)\,dx\): \([x f'(x)]_1^2 - [f(x)]_1^2 = (8 - 2) - (1 - (-2)) = 3\).",
+        ),
+        (
+            None,
+            r"$\int \frac{3x+1}{x^2-4x+3}\,dx =$",
+            vec![
+                ("A", r"$-2\ln|x-3| + 5\ln|x-1| + C$"),
+                ("B", r"$\frac{1}{5}\ln|x-3| - \frac{1}{2}\ln|x-1| + C$"),
+                ("C", r"$\frac{1}{2}\ln|x-3| - \frac{1}{2}\ln|x-1| + C$"),
+                ("D", r"$5\ln|x-3| - 2\ln|x-1| + C$"),
+            ],
+            "D",
+            r"Partial fractions give $\frac{5}{x-3} - \frac{2}{x-1}$.",
+        ),
+        (
+            None,
+            r"$\int x^2 \sin x\,dx =$",
+            vec![
+                ("A", r"$-2x\cos x + \int x^2\cos x\,dx$"),
+                ("B", r"$-x^2\cos x + 2\int x\cos x\,dx$"),
+                ("C", r"$x^2\sin x + 2\int x\cos x\,dx$"),
+                ("D", r"$-\frac{1}{3}x^3\cos x + C$"),
+                ("E", r"$\frac{1}{3}x^3\sin x - x^2\cos x + C$"),
+            ],
+            "B",
+            r"Apply integration by parts once with $u = x^2$ and $dv = \sin x\,dx$.",
+        ),
+    ];
+
+    let exam_id = lib
+        .create_exam(
+            "AP Calculus BC Practice Exam",
+            Some(sid),
+            "ap_mcq",
+            Some(45),
+            Some("Section I is multiple choice. Choose the best answer for each question."),
+            None,
+        )
+        .unwrap();
+
+    for (idx, (stim_opt, stem, raw_choices, ans, expl)) in specs.into_iter().enumerate() {
+        let choices: Vec<Choice> = raw_choices
+            .into_iter()
+            .map(|(k, t)| Choice {
+                key: k.into(),
+                text_md: t.into(),
+            })
+            .collect();
+        let qid = lib
+            .insert_question(NewQuestion {
+                uuid: &format!("q-real-{}", idx + 1),
+                subject_id: sid,
+                stimulus_group_id: stim_opt,
+                kind: "mcq",
+                stem_md: stem,
+                choices: &choices,
+                answer_key: Some(ans),
+                explanation_md: Some(expl),
+                scoring_notes_md: None,
+                unit: Some("7"),
+                skill: None,
+                difficulty: Some(3),
+                calculator: None,
+                status: "approved",
+                import_id,
+            })
+            .unwrap();
+        lib.add_exam_question(exam_id, qid, "Selected").unwrap();
+    }
+
+    let exam = lib.load_exam(exam_id).unwrap();
+    let rendered = crate::latex::render_exam(&lib, &exam).unwrap();
+    let tex = std::fs::read_to_string(&rendered.student_tex).unwrap();
+    assert!(!tex.contains("CALC BC"), "should display full course name AP Calculus BC");
+    assert!(!tex.contains("\\textbf{Stimulus}"), "should omit generic Stimulus heading");
+    assert!(!tex.contains("88. The function"), "should strip duplicate source number 88.");
+    assert!(tex.contains(r"\begin{tabular}{|c|c|c|c|c|}"), "should render table as LaTeX tabular");
+    assert!(tex.contains(r"\(\frac{dy}{dx}=x+y\)"), "should preserve paren math");
+    assert!(!tex.contains("textbackslash"), "no raw escaped LaTeX math: {tex}");
+
+    let outcome = crate::compile::compile_exam(&lib, &secrets, exam_id).unwrap();
+    assert_eq!(outcome.student.tectonic_status, "succeeded", "{:?}", outcome.student.log_text);
+    assert_eq!(outcome.teacher.tectonic_status, "succeeded", "{:?}", outcome.teacher.log_text);
+
+    if let Ok(dump_dir) = std::env::var("APFORGE_DUMP_PDF_DIR") {
+        let out = std::path::PathBuf::from(dump_dir);
+        let _ = std::fs::create_dir_all(&out);
+        if let Some(rel) = outcome.student.pdf_rel_path {
+            let _ = std::fs::copy(lib.root.join(rel), out.join("student.pdf"));
+        }
+        if let Some(rel) = outcome.teacher.pdf_rel_path {
+            let _ = std::fs::copy(lib.root.join(rel), out.join("teacher.pdf"));
+        }
+        let _ = std::fs::copy(&rendered.student_tex, out.join("student.tex"));
+    }
+}

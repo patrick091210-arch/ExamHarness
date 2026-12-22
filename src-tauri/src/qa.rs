@@ -27,10 +27,15 @@ pub fn run_qa(lib: &Library, exam: &ExamRecord) -> AppResult<QaReport> {
 
 fn latex_syntax(source: &str, issues: &mut Vec<QaIssue>) {
     // Scan with escape awareness so `\{`, `\}`, `\$`, `\\`, and `%` comments
-    // are not miscounted as unmatched delimiters or braces.
+    // are not miscounted as unmatched delimiters or braces. Also check `\(...\)`
+    // and `\[...\]` math delimiter pairing.
     let mut dollars = 0usize;
     let mut depth = 0i32;
     let mut extra_close = false;
+    let mut paren_math = 0i32;
+    let mut bracket_math = 0i32;
+    let mut math_mismatch = false;
+
     for line in source.lines() {
         let mut chars = line.chars().peekable();
         while let Some(ch) = chars.next() {
@@ -38,8 +43,25 @@ fn latex_syntax(source: &str, issues: &mut Vec<QaIssue>) {
                 break;
             }
             if ch == '\\' {
-                // Consume the escaped character (`\\`, `\{`, `\}`, `\$`, `\%`, etc.).
-                let _ = chars.next();
+                if let Some(next) = chars.next() {
+                    match next {
+                        '(' => paren_math += 1,
+                        ')' => {
+                            paren_math -= 1;
+                            if paren_math < 0 {
+                                math_mismatch = true;
+                            }
+                        }
+                        '[' => bracket_math += 1,
+                        ']' => {
+                            bracket_math -= 1;
+                            if bracket_math < 0 {
+                                math_mismatch = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 continue;
             }
             match ch {
@@ -59,8 +81,8 @@ fn latex_syntax(source: &str, issues: &mut Vec<QaIssue>) {
             break;
         }
     }
-    if dollars % 2 == 1 {
-        issues.push(issue("latex-syntax", "试卷源码里的公式符号 $ 没有成对出现。", None));
+    if dollars % 2 == 1 || math_mismatch || paren_math != 0 || bracket_math != 0 {
+        issues.push(issue("latex-syntax", "试卷源码里的公式符号 $ 或 \\( \\) 没有成对出现。", None));
     }
     if extra_close {
         issues.push(issue("latex-syntax", "试卷源码里有多余的右花括号。", None));

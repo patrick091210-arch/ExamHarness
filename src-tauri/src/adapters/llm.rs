@@ -78,7 +78,7 @@ impl LiveSplitter {
             "messages": [
                 {
                     "role": "system",
-                    "content": "Split an AP exam source into atomic questions. Keep shared passages and figures together with stimulus_id. Use LaTeX for math. MCQ choices use keys A-E. Do not invent questions that are not in the source."
+                    "content": "Split an AP exam source into atomic questions. Keep shared passages, tables, and figures together with stimulus_id. Leave stimulus title null unless the source has a real heading (never write 'Stimulus'). Do NOT include the original question number (such as '88. ') at the start of stem. Use $...$ and $$...$$ LaTeX delimiters for math. Preserve Markdown tables with real newlines between rows—never collapse a table onto a single line. MCQ choices use keys A-E. Do not invent questions that are not in the source."
                 },
                 {
                     "role": "user",

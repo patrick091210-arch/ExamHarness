@@ -130,9 +130,14 @@ pub(crate) fn persist_split(
                 .unwrap_or("CALC_BC"),
         )?;
         let owner = Uuid::new_v4().to_string();
+        let clean_title = stim
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("stimulus"));
         let sid = lib.insert_stimulus(
             subject_id,
-            stim.title.as_deref(),
+            clean_title,
             &stim.body_md,
             Some(&stim.stimulus_id),
             import_id,
@@ -161,12 +166,13 @@ pub(crate) fn persist_split(
                 text_md: c.text_md.clone(),
             })
             .collect();
+        let cleaned_stem = crate::latex::strip_leading_question_number(&item.stem);
         let qid = lib.insert_question(NewQuestion {
             uuid: &uuid,
             subject_id,
             stimulus_group_id,
             kind: if item.kind == "frq" { "frq" } else { "mcq" },
-            stem_md: &item.stem,
+            stem_md: cleaned_stem,
             choices: &choices,
             answer_key: item.answer.as_deref(),
             explanation_md: None,
@@ -181,8 +187,8 @@ pub(crate) fn persist_split(
         let mut tags = item.ced_tags.clone();
         lib.replace_tags(qid, &tags, item.source_year)?;
         let (rewritten, flags) =
-            persist_question_images(lib, qid, &uuid, extract_dir, &item.stem, "stem")?;
-        if rewritten != item.stem {
+            persist_question_images(lib, qid, &uuid, extract_dir, cleaned_stem, "stem")?;
+        if rewritten != cleaned_stem {
             lib.conn.execute(
                 "UPDATE questions SET stem_md = ?1, updated_at = ?2 WHERE id = ?3",
                 rusqlite::params![rewritten, Library::now(), qid],
