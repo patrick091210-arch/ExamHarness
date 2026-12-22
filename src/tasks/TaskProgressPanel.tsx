@@ -47,20 +47,22 @@ export function TaskProgressPanel({
     if (latest.status === "completed") primaryRef.current?.focus();
   }, [latest.status]);
 
+  const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
+  keyHandlerRef.current = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && !terminal) {
+      event.preventDefault();
+      onBackground();
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key === "." && !terminal) {
+      event.preventDefault();
+      requestCancel();
+    }
+  };
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !terminal) {
-        event.preventDefault();
-        onBackground();
-      }
-      if ((event.metaKey || event.ctrlKey) && event.key === "." && !terminal) {
-        event.preventDefault();
-        requestCancel();
-      }
-    };
+    const onKey = (event: KeyboardEvent) => keyHandlerRef.current(event);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, []);
 
   function requestCancel() {
     if (latest.progressPct > 5 && latest.status !== "pending") setConfirm(true);

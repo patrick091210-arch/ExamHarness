@@ -110,7 +110,11 @@ pub fn check_connectivity(lib: &Library, secrets: &dyn SecretStore) -> AppResult
         }
     };
     let url = format!("{endpoint}/v1/models");
-    match crate::http::blocking_client(std::time::Duration::from_secs(8)).and_then(|client| {
+    match crate::http::blocking_client_with(
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(3),
+    )
+    .and_then(|client| {
         let mut req = client.get(&url);
         if let Ok(Some(key)) = secrets.get_secret(llm_account()) {
             req = req.bearer_auth(key);

@@ -96,32 +96,97 @@ export async function importSourceDataUrl(importId: number): Promise<string | nu
   return invoke("import_source_data_url", { importId });
 }
 
-/** Resolves when the task reaches a terminal status. Polls the snapshot; the
- *  progress panel in the next change listens to events instead. */
+/** Resolves when the task reaches a terminal status. Driven by push
+ *  `task-progress` events with a lightweight fallback snapshot check so a
+ *  missed event or crashed worker can never hang the UI. */
 export async function waitForTask(taskId: string): Promise<void> {
-  for (;;) {
-    const snaps = await invoke<{ latest: { taskId: string; status: string; liveMessage: string; recoverableError?: { friendlyMessage: string; suggestedAction?: { id: string } } } }[]>(
-      "list_tasks",
-    );
-    const snap = snaps.find((s) => s.latest.taskId === taskId);
-    if (snap && ["completed", "failed", "cancelled"].includes(snap.latest.status)) {
-      const waiting =
-        snap.latest.status === "failed" &&
-        snap.latest.recoverableError?.suggestedAction?.id === "wait_more";
-      if (waiting) {
-        await new Promise((resolve) => window.setTimeout(resolve, 200));
-        continue;
-      }
-      if (snap.latest.status === "failed") {
-        throw new Error(snap.latest.recoverableError?.friendlyMessage || snap.latest.liveMessage);
-      }
-      if (snap.latest.status === "cancelled") {
-        throw new Error(snap.latest.liveMessage);
-      }
-      return;
+  type TaskLike = {
+    taskId: string;
+    status: string;
+    liveMessage: string;
+    technicalDetail?: string;
+    recoverableError?: {
+      code?: string;
+      friendlyMessage: string;
+      suggestedAction?: { id: string };
+    };
+  };
+
+  const evaluate = (
+    latest: TaskLike,
+    resolve: () => void,
+    reject: (err: Error) => void,
+  ): boolean => {
+    if (!["completed", "failed", "cancelled"].includes(latest.status)) {
+      return false;
     }
-    await new Promise((resolve) => window.setTimeout(resolve, 200));
-  }
+    const waiting =
+      latest.status === "failed" &&
+      latest.recoverableError?.suggestedAction?.id === "wait_more";
+    if (waiting) {
+      return false;
+    }
+    if (latest.status === "failed") {
+      reject(new Error(latest.recoverableError?.friendlyMessage || latest.liveMessage));
+      return true;
+    }
+    if (latest.status === "cancelled") {
+      reject(new Error(latest.liveMessage));
+      return true;
+    }
+    resolve();
+    return true;
+  };
+
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let unlisten: (() => void) | undefined;
+    let timer = 0;
+
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timer) window.clearInterval(timer);
+      unlisten?.();
+      fn();
+    };
+
+    const checkSnapshot = async () => {
+      if (settled) return;
+      try {
+        const snaps = await invoke<{ latest: TaskLike }[]>("list_tasks");
+        const snap = snaps.find((s) => s.latest.taskId === taskId);
+        if (snap) {
+          evaluate(
+            snap.latest,
+            () => finish(resolve),
+            (err) => finish(() => reject(err)),
+          );
+        }
+      } catch (err) {
+        finish(() => reject(err instanceof Error ? err : new Error(String(err))));
+      }
+    };
+
+    if (inTauri()) {
+      void listen<TaskLike>("task-progress", (event) => {
+        if (event.payload.taskId !== taskId) return;
+        evaluate(
+          event.payload,
+          () => finish(resolve),
+          (err) => finish(() => reject(err)),
+        );
+      }).then((fn) => {
+        if (settled) fn();
+        else unlisten = fn;
+      });
+    }
+
+    void checkSnapshot();
+    timer = window.setInterval(() => {
+      void checkSnapshot();
+    }, 1000);
+  });
 }
 
 export async function getReviewQueue(): Promise<ImportQueue[]> {

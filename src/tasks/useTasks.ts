@@ -70,14 +70,20 @@ export function useTasks() {
     return () => stop?.();
   }, []);
 
-  // Ease the displayed value toward the real value. This never invents progress:
-  // shownPct is clamped to the latest reported progressPct.
+  // Ease the displayed value toward the real value only when at least one task
+  // needs interpolation. When all progress bars have settled, no animation
+  // frame loop runs so the UI stays idle and cool.
+  const needsEase = Object.values(tasks).some(
+    (view) => view.shownPct < view.latest.progressPct - 0.05,
+  );
   useEffect(() => {
+    if (!needsEase) return;
     let frame = 0;
     let last = performance.now();
     const tick = (now: number) => {
       const dt = Math.min(64, now - last);
       last = now;
+      let stillNeeds = false;
       setTasks((prev) => {
         let changed = false;
         const next: Record<string, TaskView> = {};
@@ -88,17 +94,23 @@ export function useTasks() {
             if (view.shownPct !== target) changed = true;
             continue;
           }
-          const shown = view.shownPct + (target - view.shownPct) * (1 - Math.exp(-dt / 120));
-          next[id] = { ...view, shownPct: Math.min(shown, target) };
+          const shown = Math.min(
+            view.shownPct + (target - view.shownPct) * (1 - Math.exp(-dt / 120)),
+            target,
+          );
+          if (shown < target - 0.05) stillNeeds = true;
+          next[id] = { ...view, shownPct: shown };
           changed = true;
         }
         return changed ? next : prev;
       });
-      frame = requestAnimationFrame(tick);
+      if (stillNeeds) {
+        frame = requestAnimationFrame(tick);
+      }
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, []);
+  }, [needsEase]);
 
   async function cancel(taskId: string) {
     if (!inTauri()) return;

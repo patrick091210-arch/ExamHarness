@@ -264,8 +264,13 @@ pub fn persist_stimulus_images(
 }
 
 pub fn attach_data_urls(lib: &Library, images: &mut [ImageAsset]) {
+    attach_data_urls_from_root(&lib.root, images);
+}
+
+/// Attaches base64 data URLs without needing a live SQLite connection or lock.
+pub fn attach_data_urls_from_root(root: &Path, images: &mut [ImageAsset]) {
     for image in images.iter_mut() {
-        let path = lib.root.join(&image.rel_path);
+        let path = root.join(&image.rel_path);
         if let Ok(bytes) = fs::read(&path) {
             let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
             image.data_url = Some(format!("data:{};base64,{b64}", image.mime));

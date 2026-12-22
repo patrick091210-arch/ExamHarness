@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   addExamItem,
   compileExam,
@@ -136,13 +136,15 @@ export function ExamStudio({
     })();
   }, [pendingQuestionId]);
 
+  const compilePreviewRef = useRef<() => void>(() => {});
+  compilePreviewRef.current = () => {
+    void compilePreview();
+  };
   useEffect(() => {
-    const onCompile = () => {
-      void compilePreview();
-    };
+    const onCompile = () => compilePreviewRef.current();
     window.addEventListener("apforge-compile", onCompile);
     return () => window.removeEventListener("apforge-compile", onCompile);
-  });
+  }, []);
 
   useEffect(() => {
     if (compileNonce > 0) void compilePreview();

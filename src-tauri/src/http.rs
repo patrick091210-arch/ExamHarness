@@ -4,9 +4,14 @@ use serde_json::Value;
 use std::time::Duration;
 
 pub fn blocking_client(timeout: Duration) -> AppResult<Client> {
+    let connect = timeout.min(Duration::from_secs(10));
+    blocking_client_with(timeout, connect)
+}
+
+pub fn blocking_client_with(timeout: Duration, connect_timeout: Duration) -> AppResult<Client> {
     Client::builder()
         .timeout(timeout)
-        .connect_timeout(Duration::from_secs(10))
+        .connect_timeout(connect_timeout)
         .build()
         .map_err(Into::into)
 }

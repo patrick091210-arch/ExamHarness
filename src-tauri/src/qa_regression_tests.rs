@@ -615,3 +615,62 @@ fn engine_timeout_drains_large_output() {
     let err = crate::compile::run_with_timeout(slow, std::time::Duration::from_secs(1)).unwrap_err();
     assert!(err.contains("timed out"), "{err}");
 }
+
+// ---------- anti-freeze and concurrency regressions ----------
+
+#[test]
+fn similar_questions_reuses_stored_embedding_without_http() {
+    let (_dir, lib, secrets) = open_temp_lib();
+    let import_id = lib.create_import("seed", "pdf").unwrap();
+    let a = insert_approved(&lib, "CALC_BC", "velocity graph acceleration at t=2", import_id);
+    let b = insert_approved(&lib, "CALC_BC", "velocity graph displacement integral", import_id);
+    crate::embed::embed_approved(&lib, &secrets).unwrap();
+    assert!(lib.load_question_embedding(a).unwrap().is_some());
+
+    // Switch to live mode pointing at an unreachable endpoint with a mockito
+    // server that forbids any HTTP call; similarity lookup must still succeed
+    // locally from sqlite-vec without making a network request.
+    let mut server = mockito::Server::new();
+    let never = server.mock("POST", "/v1/embeddings").expect(0).create();
+    lib.put_setting("adapter_mode", "live").unwrap();
+    lib.put_setting("embedding_endpoint", &server.url()).unwrap();
+    lib.put_setting("embedding_model", "mock-embed").unwrap();
+
+    let hits = crate::search::similar_questions(&lib, &secrets, a, 5).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].question.id, b);
+    never.assert();
+}
+
+#[test]
+fn concurrent_connections_tolerate_parallel_reads_and_writes() {
+    let dir = tempdir().unwrap();
+    let lib1 = Library::open(dir.path()).unwrap();
+    let lib2 = Library::open(dir.path()).unwrap();
+    lib1.put_setting("last_workspace", "bank").unwrap();
+    assert_eq!(lib2.get_setting("last_workspace").unwrap().as_deref(), Some("bank"));
+    lib2.put_setting("last_workspace", "studio").unwrap();
+    assert_eq!(lib1.get_setting("last_workspace").unwrap().as_deref(), Some("studio"));
+}
+
+#[test]
+fn task_registry_pending_and_panic_guard_prevent_hang() {
+    use crate::tasks::{TaskRegistry, TaskStatus, TaskType, VecSink};
+    use std::sync::Arc;
+    let sink = Arc::new(VecSink::default());
+    let reg = Arc::new(TaskRegistry::new(sink.clone()));
+    reg.register_pending("t_guard", TaskType::ExamCompose, 6);
+    let initial = reg.list();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].latest.status, TaskStatus::Pending);
+
+    reg.ensure_terminal_on_exit("t_guard", TaskType::ExamCompose, "simulated worker panic");
+    let after = reg.list();
+    assert_eq!(after[0].latest.status, TaskStatus::Failed);
+    assert!(after[0]
+        .latest
+        .technical_detail
+        .as_deref()
+        .unwrap_or("")
+        .contains("simulated worker panic"));
+}

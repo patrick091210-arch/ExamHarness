@@ -78,8 +78,14 @@ pub fn similar_questions(
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    let text = crate::embed::embedding_text(lib, &question)?;
-    let mut ranked = vector_rank(lib, secrets, &text, &candidates)?;
+    // Fast path: reuse the already stored vector in sqlite-vec so clicking rows
+    // in Question Bank never stalls on a remote embedding request.
+    let mut ranked = if let Some(stored_vec) = lib.load_question_embedding(question_id)? {
+        vector_rank_for_vector(lib, &stored_vec, &candidates)?
+    } else {
+        let text = crate::embed::embedding_text(lib, &question)?;
+        vector_rank(lib, secrets, &text, &candidates)?
+    };
     ranked.truncate(limit.max(1));
     let mut hits = Vec::new();
     for (id, score, keyword, vector) in ranked {
@@ -139,13 +145,21 @@ fn vector_rank(
     text: &str,
     candidates: &[i64],
 ) -> AppResult<Vec<(i64, f32, Option<f32>, Option<f32>)>> {
-    let allowed: HashSet<i64> = candidates.iter().copied().collect();
     let vector = embed_query(lib, secrets, text)?;
+    vector_rank_for_vector(lib, &vector, candidates)
+}
+
+fn vector_rank_for_vector(
+    lib: &Library,
+    vector: &[f32],
+    candidates: &[i64],
+) -> AppResult<Vec<(i64, f32, Option<f32>, Option<f32>)>> {
+    let allowed: HashSet<i64> = candidates.iter().copied().collect();
     // The KNN runs over every stored vector before the filter, so k must cover the
     // whole table or filtered candidates fall outside the global top k.
     let stored = usize::try_from(lib.embedding_count()?).unwrap_or(0);
     let k = stored.max(candidates.len()).clamp(1, MAX_KNN_K);
-    let knn = lib.vec_search(&vector, k)?;
+    let knn = lib.vec_search(vector, k)?;
     let mut out = Vec::new();
     for (rank, (id, distance)) in knn.into_iter().enumerate() {
         if allowed.contains(&id) {

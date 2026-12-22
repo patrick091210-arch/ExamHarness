@@ -3,7 +3,7 @@ use crate::compose::{compose_exam as run_compose, parse_request, refresh_coverag
 use crate::db::{default_library_root, Library};
 use crate::embed::embed_approved;
 use crate::export::export_exam as run_export;
-use crate::images::{attach_data_urls, library_image_data_url};
+use crate::images::{attach_data_urls, attach_data_urls_from_root, library_image_data_url};
 use crate::ingest::{approve_question, extract_dir_for, run_import, save_edit, IngestContext};
 use crate::keychain::{embedding_account, llm_account, mineru_account, OsKeychain, SecretStore};
 use crate::qa::run_qa;
@@ -49,6 +49,17 @@ impl AppState {
 
 fn with_lib<T>(state: &AppState, f: impl FnOnce(&Library) -> Result<T, crate::error::AppError>) -> Result<T, String> {
     let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
+    f(&lib).map_err(|e| e.to_string())
+}
+
+/// Opens a short-lived independent SQLite connection (WAL + busy_timeout) so
+/// commands that call remote APIs, Keychain, or TeX compilers never block the
+/// shared `AppState.lib` mutex used by quick UI queries.
+fn with_detached_lib<T>(
+    state: &AppState,
+    f: impl FnOnce(&Library) -> Result<T, crate::error::AppError>,
+) -> Result<T, String> {
+    let lib = Library::open(&state.library_root).map_err(|e| e.to_string())?;
     f(&lib).map_err(|e| e.to_string())
 }
 
@@ -143,15 +154,15 @@ pub async fn remove_secret(app: AppHandle, name: String) -> Result<AppSettings, 
 pub async fn import_file(app: AppHandle, path: String) -> Result<i64, String> {
     let emit_handle = app.clone();
     spawn_cmd(app, move |state| {
-        let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
-        let ctx = IngestContext {
-            lib: &lib,
-            secrets: &state.secrets,
-        };
-        run_import(&ctx, PathBuf::from(path).as_path(), |progress| {
-            let _ = emit_handle.emit("import-progress", progress);
+        with_detached_lib(state, |lib| {
+            let ctx = IngestContext {
+                lib,
+                secrets: &state.secrets,
+            };
+            run_import(&ctx, PathBuf::from(path).as_path(), |progress| {
+                let _ = emit_handle.emit("import-progress", progress);
+            })
         })
-        .map_err(|e| e.to_string())
     })
     .await
 }
@@ -159,18 +170,16 @@ pub async fn import_file(app: AppHandle, path: String) -> Result<i64, String> {
 #[tauri::command]
 pub async fn get_review_queue(app: AppHandle) -> Result<Vec<ImportQueue>, String> {
     spawn_cmd(app, |state| {
-        with_lib(state, |lib| {
-            let mut queue = lib.review_queue()?;
-            for import in &mut queue {
-                for item in &mut import.items {
-                    attach_data_urls(lib, &mut item.question.images);
-                    if let Some(stim) = item.stimulus.as_mut() {
-                        attach_data_urls(lib, &mut stim.images);
-                    }
+        let mut queue = with_lib(state, |lib| lib.review_queue())?;
+        for import in &mut queue {
+            for item in &mut import.items {
+                attach_data_urls_from_root(&state.library_root, &mut item.question.images);
+                if let Some(stim) = item.stimulus.as_mut() {
+                    attach_data_urls_from_root(&state.library_root, &mut stim.images);
                 }
             }
-            Ok(queue)
-        })
+        }
+        Ok(queue)
     })
     .await
 }
@@ -178,8 +187,27 @@ pub async fn get_review_queue(app: AppHandle) -> Result<Vec<ImportQueue>, String
 #[tauri::command]
 pub async fn get_review_item(app: AppHandle, question_id: i64) -> Result<ReviewItem, String> {
     spawn_cmd(app, move |state| {
-        with_lib(state, |lib| {
-            let mut item = lib.review_item(question_id)?;
+        let mut item = with_lib(state, |lib| lib.review_item(question_id))?;
+        attach_data_urls_from_root(&state.library_root, &mut item.question.images);
+        if let Some(stim) = item.stimulus.as_mut() {
+            attach_data_urls_from_root(&state.library_root, &mut stim.images);
+        }
+        Ok(item)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn save_question(app: AppHandle, edit: QuestionEdit) -> Result<ReviewItem, String> {
+    spawn_cmd(app, move |state| {
+        with_detached_lib(state, |lib| {
+            let current = lib.load_question(edit.id)?;
+            let extract = current.import_id.map(|id| extract_dir_for(lib, id));
+            save_edit(lib, &edit, extract.as_deref())?;
+            if current.status == "approved" {
+                crate::embed::embed_question(lib, &state.secrets, edit.id)?;
+            }
+            let mut item = lib.review_item(edit.id)?;
             attach_data_urls(lib, &mut item.question.images);
             if let Some(stim) = item.stimulus.as_mut() {
                 attach_data_urls(lib, &mut stim.images);
@@ -191,33 +219,14 @@ pub async fn get_review_item(app: AppHandle, question_id: i64) -> Result<ReviewI
 }
 
 #[tauri::command]
-pub async fn save_question(app: AppHandle, edit: QuestionEdit) -> Result<ReviewItem, String> {
-    spawn_cmd(app, move |state| {
-        let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
-        let current = lib.load_question(edit.id).map_err(|e| e.to_string())?;
-        let extract = current.import_id.map(|id| extract_dir_for(&lib, id));
-        save_edit(&lib, &edit, extract.as_deref()).map_err(|e| e.to_string())?;
-        if current.status == "approved" {
-            crate::embed::embed_question(&lib, &state.secrets, edit.id).map_err(|e| e.to_string())?;
-        }
-        let mut item = lib.review_item(edit.id).map_err(|e| e.to_string())?;
-        attach_data_urls(&lib, &mut item.question.images);
-        if let Some(stim) = item.stimulus.as_mut() {
-            attach_data_urls(&lib, &mut stim.images);
-        }
-        Ok(item)
-    })
-    .await
-}
-
-#[tauri::command]
 pub async fn approve_review_question(app: AppHandle, question_id: i64) -> Result<ReviewItem, String> {
     spawn_cmd(app, move |state| {
-        let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
-        approve_question(&lib, &state.secrets, question_id).map_err(|e| e.to_string())?;
-        let mut item = lib.review_item(question_id).map_err(|e| e.to_string())?;
-        attach_data_urls(&lib, &mut item.question.images);
-        Ok(item)
+        with_detached_lib(state, |lib| {
+            approve_question(lib, &state.secrets, question_id)?;
+            let mut item = lib.review_item(question_id)?;
+            attach_data_urls(lib, &mut item.question.images);
+            Ok(item)
+        })
     })
     .await
 }
@@ -225,24 +234,25 @@ pub async fn approve_review_question(app: AppHandle, question_id: i64) -> Result
 #[tauri::command]
 pub async fn approve_clean_questions(app: AppHandle, import_id: i64) -> Result<usize, String> {
     spawn_cmd(app, move |state| {
-        let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
-        let items = lib.review_items_for_import(import_id).map_err(|e| e.to_string())?;
-        let mut approved = 0usize;
-        for item in items {
-            let q = &item.question;
-            if q.status != "needs_review" {
-                continue;
+        with_detached_lib(state, |lib| {
+            let items = lib.review_items_for_import(import_id)?;
+            let mut approved = 0usize;
+            for item in items {
+                let q = &item.question;
+                if q.status != "needs_review" {
+                    continue;
+                }
+                let clean = q.flags.is_empty()
+                    && !q.images.iter().any(|image| image.missing || image.low_resolution);
+                if !clean {
+                    continue;
+                }
+                if approve_question(lib, &state.secrets, q.id).is_ok() {
+                    approved += 1;
+                }
             }
-            let clean = q.flags.is_empty()
-                && !q.images.iter().any(|image| image.missing || image.low_resolution);
-            if !clean {
-                continue;
-            }
-            if approve_question(&lib, &state.secrets, q.id).is_ok() {
-                approved += 1;
-            }
-        }
-        Ok(approved)
+            Ok(approved)
+        })
     })
     .await
 }
@@ -250,27 +260,25 @@ pub async fn approve_clean_questions(app: AppHandle, import_id: i64) -> Result<u
 #[tauri::command]
 pub async fn import_source_data_url(app: AppHandle, import_id: i64) -> Result<Option<String>, String> {
     spawn_cmd(app, move |state| {
-        with_lib(state, |lib| {
-            let dir = lib.root.join("imports").join(import_id.to_string());
-            let Some(path) = std::fs::read_dir(&dir).ok().and_then(|entries| {
-                entries.flatten().map(|e| e.path()).find(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .map(|n| n.starts_with("original."))
-                        .unwrap_or(false)
-                })
-            }) else {
-                return Ok(None);
-            };
-            let bytes = std::fs::read(&path).map_err(|e| crate::error::AppError::msg(e.to_string()))?;
-            if !bytes.starts_with(b"%PDF") {
-                return Ok(None);
-            }
-            Ok(Some(format!(
-                "data:application/pdf;base64,{}",
-                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
-            )))
-        })
+        let dir = state.library_root.join("imports").join(import_id.to_string());
+        let Some(path) = std::fs::read_dir(&dir).ok().and_then(|entries| {
+            entries.flatten().map(|e| e.path()).find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with("original."))
+                    .unwrap_or(false)
+            })
+        }) else {
+            return Ok(None);
+        };
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        if !bytes.starts_with(b"%PDF") {
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "data:application/pdf;base64,{}",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
+        )))
     })
     .await
 }
@@ -278,13 +286,11 @@ pub async fn import_source_data_url(app: AppHandle, import_id: i64) -> Result<Op
 #[tauri::command]
 pub async fn list_approved(app: AppHandle) -> Result<Vec<QuestionRecord>, String> {
     spawn_cmd(app, |state| {
-        with_lib(state, |lib| {
-            let mut items = lib.approved_questions()?;
-            for item in &mut items {
-                attach_data_urls(lib, &mut item.images);
-            }
-            Ok(items)
-        })
+        let mut items = with_lib(state, |lib| lib.approved_questions())?;
+        for item in &mut items {
+            attach_data_urls_from_root(&state.library_root, &mut item.images);
+        }
+        Ok(items)
     })
     .await
 }
@@ -292,11 +298,12 @@ pub async fn list_approved(app: AppHandle) -> Result<Vec<QuestionRecord>, String
 #[tauri::command]
 pub async fn search_bank(app: AppHandle, query: BankSearchQuery) -> Result<Vec<SearchHit>, String> {
     spawn_cmd(app, move |state| {
-        let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
-        // D2: search reads the index built at import. It does not embed here.
-        let mut hits = run_search(&lib, &state.secrets, &query).map_err(|e| e.to_string())?;
-        attach_hit_images(&lib, &mut hits);
-        Ok(hits)
+        with_detached_lib(state, |lib| {
+            // D2: search reads the index built at import. It does not embed here.
+            let mut hits = run_search(lib, &state.secrets, &query)?;
+            attach_hit_images(lib, &mut hits);
+            Ok(hits)
+        })
     })
     .await
 }
@@ -304,10 +311,11 @@ pub async fn search_bank(app: AppHandle, query: BankSearchQuery) -> Result<Vec<S
 #[tauri::command]
 pub async fn similar_questions(app: AppHandle, question_id: i64) -> Result<Vec<SearchHit>, String> {
     spawn_cmd(app, move |state| {
-        let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
-        let mut hits = run_similar(&lib, &state.secrets, question_id, 5).map_err(|e| e.to_string())?;
-        attach_hit_images(&lib, &mut hits);
-        Ok(hits)
+        with_detached_lib(state, |lib| {
+            let mut hits = run_similar(lib, &state.secrets, question_id, 5)?;
+            attach_hit_images(lib, &mut hits);
+            Ok(hits)
+        })
     })
     .await
 }
@@ -315,8 +323,7 @@ pub async fn similar_questions(app: AppHandle, question_id: i64) -> Result<Vec<S
 #[tauri::command]
 pub async fn embed_approved_questions(app: AppHandle) -> Result<usize, String> {
     spawn_cmd(app, |state| {
-        let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
-        embed_approved(&lib, &state.secrets).map_err(|e| e.to_string())
+        with_detached_lib(state, |lib| embed_approved(lib, &state.secrets))
     })
     .await
 }
@@ -353,10 +360,14 @@ pub async fn library_path(app: AppHandle) -> Result<String, String> {
 }
 
 fn attach_exam_images(lib: &Library, exam: &mut ExamRecord) {
+    attach_exam_images_from_root(&lib.root, exam);
+}
+
+fn attach_exam_images_from_root(root: &std::path::Path, exam: &mut ExamRecord) {
     for item in &mut exam.items {
-        attach_data_urls(lib, &mut item.question.images);
+        attach_data_urls_from_root(root, &mut item.question.images);
         if let Some(stim) = item.stimulus.as_mut() {
-            attach_data_urls(lib, &mut stim.images);
+            attach_data_urls_from_root(root, &mut stim.images);
         }
     }
 }
@@ -376,10 +387,11 @@ pub async fn parse_exam_request(
 #[tauri::command]
 pub async fn compose_exam(app: AppHandle, request: ComposeRequest) -> Result<ExamRecord, String> {
     spawn_cmd(app, move |state| {
-        let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
-        let mut exam = run_compose(&lib, &state.secrets, &request).map_err(|e| e.to_string())?;
-        attach_exam_images(&lib, &mut exam);
-        Ok(exam)
+        with_detached_lib(state, |lib| {
+            let mut exam = run_compose(lib, &state.secrets, &request)?;
+            attach_exam_images(lib, &mut exam);
+            Ok(exam)
+        })
     })
     .await
 }
@@ -387,12 +399,12 @@ pub async fn compose_exam(app: AppHandle, request: ComposeRequest) -> Result<Exa
 #[tauri::command]
 pub async fn new_exam(app: AppHandle, title: String) -> Result<ExamRecord, String> {
     spawn_cmd(app, move |state| {
-        with_lib(state, |lib| {
+        let mut exam = with_lib(state, |lib| {
             let id = lib.create_exam(&title, None, "mixed", Some(45), None, None)?;
-            let mut exam = lib.load_exam(id)?;
-            attach_exam_images(lib, &mut exam);
-            Ok(exam)
-        })
+            lib.load_exam(id)
+        })?;
+        attach_exam_images_from_root(&state.library_root, &mut exam);
+        Ok(exam)
     })
     .await
 }
@@ -400,11 +412,9 @@ pub async fn new_exam(app: AppHandle, title: String) -> Result<ExamRecord, Strin
 #[tauri::command]
 pub async fn get_exam(app: AppHandle, exam_id: i64) -> Result<ExamRecord, String> {
     spawn_cmd(app, move |state| {
-        with_lib(state, |lib| {
-            let mut exam = lib.load_exam(exam_id)?;
-            attach_exam_images(lib, &mut exam);
-            Ok(exam)
-        })
+        let mut exam = with_lib(state, |lib| lib.load_exam(exam_id))?;
+        attach_exam_images_from_root(&state.library_root, &mut exam);
+        Ok(exam)
     })
     .await
 }
@@ -412,13 +422,11 @@ pub async fn get_exam(app: AppHandle, exam_id: i64) -> Result<ExamRecord, String
 #[tauri::command]
 pub async fn list_exams(app: AppHandle) -> Result<Vec<ExamRecord>, String> {
     spawn_cmd(app, |state| {
-        with_lib(state, |lib| {
-            let mut exams = lib.list_exams()?;
-            for exam in &mut exams {
-                attach_exam_images(lib, exam);
-            }
-            Ok(exams)
-        })
+        let mut exams = with_lib(state, |lib| lib.list_exams())?;
+        for exam in &mut exams {
+            attach_exam_images_from_root(&state.library_root, exam);
+        }
+        Ok(exams)
     })
     .await
 }
@@ -426,13 +434,13 @@ pub async fn list_exams(app: AppHandle) -> Result<Vec<ExamRecord>, String> {
 #[tauri::command]
 pub async fn reorder_exam_items(app: AppHandle, request: ReorderRequest) -> Result<ExamRecord, String> {
     spawn_cmd(app, move |state| {
-        with_lib(state, |lib| {
+        let mut exam = with_lib(state, |lib| {
             lib.reorder_exam(request.exam_id, &request.question_ids)?;
             refresh_coverage(lib, request.exam_id)?;
-            let mut exam = lib.load_exam(request.exam_id)?;
-            attach_exam_images(lib, &mut exam);
-            Ok(exam)
-        })
+            lib.load_exam(request.exam_id)
+        })?;
+        attach_exam_images_from_root(&state.library_root, &mut exam);
+        Ok(exam)
     })
     .await
 }
@@ -440,19 +448,19 @@ pub async fn reorder_exam_items(app: AppHandle, request: ReorderRequest) -> Resu
 #[tauri::command]
 pub async fn replace_exam_item(app: AppHandle, request: ReplaceRequest) -> Result<ExamRecord, String> {
     spawn_cmd(app, move |state| {
-        let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
-        replace_item(
-            &lib,
-            &state.secrets,
-            request.exam_id,
-            request.question_id,
-            request.harder,
-        )
-        .map_err(|e| e.to_string())?;
-        refresh_coverage(&lib, request.exam_id).map_err(|e| e.to_string())?;
-        let mut exam = lib.load_exam(request.exam_id).map_err(|e| e.to_string())?;
-        attach_exam_images(&lib, &mut exam);
-        Ok(exam)
+        with_detached_lib(state, |lib| {
+            replace_item(
+                lib,
+                &state.secrets,
+                request.exam_id,
+                request.question_id,
+                request.harder,
+            )?;
+            refresh_coverage(lib, request.exam_id)?;
+            let mut exam = lib.load_exam(request.exam_id)?;
+            attach_exam_images(lib, &mut exam);
+            Ok(exam)
+        })
     })
     .await
 }
@@ -460,13 +468,13 @@ pub async fn replace_exam_item(app: AppHandle, request: ReplaceRequest) -> Resul
 #[tauri::command]
 pub async fn add_exam_item(app: AppHandle, request: ExamItemEdit) -> Result<ExamRecord, String> {
     spawn_cmd(app, move |state| {
-        with_lib(state, |lib| {
+        let mut exam = with_lib(state, |lib| {
             lib.add_exam_question(request.exam_id, request.question_id, "从题库加入。")?;
             refresh_coverage(lib, request.exam_id)?;
-            let mut exam = lib.load_exam(request.exam_id)?;
-            attach_exam_images(lib, &mut exam);
-            Ok(exam)
-        })
+            lib.load_exam(request.exam_id)
+        })?;
+        attach_exam_images_from_root(&state.library_root, &mut exam);
+        Ok(exam)
     })
     .await
 }
@@ -474,13 +482,13 @@ pub async fn add_exam_item(app: AppHandle, request: ExamItemEdit) -> Result<Exam
 #[tauri::command]
 pub async fn remove_exam_item(app: AppHandle, request: ExamItemEdit) -> Result<ExamRecord, String> {
     spawn_cmd(app, move |state| {
-        with_lib(state, |lib| {
+        let mut exam = with_lib(state, |lib| {
             lib.remove_exam_question(request.exam_id, request.question_id)?;
             refresh_coverage(lib, request.exam_id)?;
-            let mut exam = lib.load_exam(request.exam_id)?;
-            attach_exam_images(lib, &mut exam);
-            Ok(exam)
-        })
+            lib.load_exam(request.exam_id)
+        })?;
+        attach_exam_images_from_root(&state.library_root, &mut exam);
+        Ok(exam)
     })
     .await
 }
@@ -529,10 +537,11 @@ pub fn start_compile(app: AppHandle, exam_id: i64) -> crate::tasks::TaskHandle {
 #[tauri::command]
 pub async fn export_exam(app: AppHandle, exam_id: i64) -> Result<ExportOutcome, String> {
     spawn_cmd(app, move |state| {
-        let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
-        let mut outcome = run_export(&lib, &state.secrets, exam_id).map_err(|e| e.to_string())?;
-        attach_exam_images(&lib, &mut outcome.exam);
-        Ok(outcome)
+        with_detached_lib(state, |lib| {
+            let mut outcome = run_export(lib, &state.secrets, exam_id)?;
+            attach_exam_images(lib, &mut outcome.exam);
+            Ok(outcome)
+        })
     })
     .await
 }
@@ -544,7 +553,7 @@ pub async fn exam_pdf_data_url(
     variant: String,
 ) -> Result<Option<String>, String> {
     spawn_cmd(app, move |state| {
-        with_lib(state, |lib| pdf_data_url(lib, exam_id, &variant))
+        with_detached_lib(state, |lib| pdf_data_url(lib, exam_id, &variant))
     })
     .await
 }
@@ -557,27 +566,25 @@ pub async fn exam_history(app: AppHandle) -> Result<Vec<HistoryRow>, String> {
 #[tauri::command]
 pub async fn load_mock_bank(app: AppHandle) -> Result<usize, String> {
     spawn_cmd(app, |state| {
-        let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
-        lib.put_setting("adapter_mode", "mock")
-            .map_err(|e| e.to_string())?;
-        let source = lib.root.join("mock-calc-bc-sample.pdf");
-        std::fs::write(&source, b"%PDF-mock").map_err(|e| e.to_string())?;
-        let ctx = IngestContext {
-            lib: &lib,
-            secrets: &state.secrets,
-        };
-        let import_id = run_import(&ctx, &source, |_| {}).map_err(|e| e.to_string())?;
-        let items = lib
-            .review_items_for_import(import_id)
-            .map_err(|e| e.to_string())?;
-        let mut approved = 0usize;
-        for item in items {
-            if approve_question(&lib, &state.secrets, item.question.id).is_ok() {
-                approved += 1;
+        with_detached_lib(state, |lib| {
+            lib.put_setting("adapter_mode", "mock")?;
+            let source = lib.root.join("mock-calc-bc-sample.pdf");
+            std::fs::write(&source, b"%PDF-mock")?;
+            let ctx = IngestContext {
+                lib,
+                secrets: &state.secrets,
+            };
+            let import_id = run_import(&ctx, &source, |_| {})?;
+            let items = lib.review_items_for_import(import_id)?;
+            let mut approved = 0usize;
+            for item in items {
+                if approve_question(lib, &state.secrets, item.question.id).is_ok() {
+                    approved += 1;
+                }
             }
-        }
-        embed_approved(&lib, &state.secrets).map_err(|e| e.to_string())?;
-        Ok(approved)
+            embed_approved(lib, &state.secrets)?;
+            Ok(approved)
+        })
     })
     .await
 }
@@ -607,20 +614,26 @@ pub async fn complete_onboarding(
 #[tauri::command]
 pub async fn check_api_connectivity(app: AppHandle) -> Result<OnboardingState, String> {
     spawn_cmd(app, |state| {
-        with_lib(state, |lib| check_connectivity(lib, &state.secrets))
+        with_detached_lib(state, |lib| check_connectivity(lib, &state.secrets))
     })
     .await
 }
 
 #[tauri::command]
-pub fn engine_availability() -> crate::compile::EngineAvailability {
-    read_engines()
+pub async fn engine_availability() -> Result<crate::compile::EngineAvailability, String> {
+    tauri::async_runtime::spawn_blocking(read_engines)
+        .await
+        .map_err(|e| format!("The background task failed: {e}"))
 }
 
 #[tauri::command]
 pub async fn check_services(app: AppHandle) -> Result<Vec<crate::services::ServiceLight>, String> {
     spawn_cmd(app, |state| {
-        with_lib(state, |lib| crate::services::check_services(lib, &state.secrets))
+        // Short lock to snapshot settings/keys, then probe concurrently without holding any lock.
+        let config = with_lib(state, |lib| {
+            crate::services::load_probe_config(lib, &state.secrets)
+        })?;
+        Ok(crate::services::check_services_with_config(&config))
     })
     .await
 }
@@ -653,21 +666,34 @@ pub fn start_import(app: AppHandle, path: String, force: Option<bool>) -> Result
         return Err("An import is already running.".into());
     }
     let task_id = crate::tasks::new_task_id("imp");
-    state.tasks.register(&task_id);
+    state
+        .tasks
+        .register_pending(&task_id, crate::tasks::TaskType::ImportParse, 6);
     let root = state.library_root.clone();
     let registry = state.tasks.clone();
     let secrets: std::sync::Arc<dyn crate::keychain::SecretStore> =
         std::sync::Arc::new(crate::keychain::OsKeychain);
     let task_id_clone = task_id.clone();
     std::thread::spawn(move || {
-        crate::tasks::import_task::run_import_task_with(
-            root,
-            secrets,
-            PathBuf::from(path),
-            registry,
-            task_id_clone,
-            force.unwrap_or(false),
-        );
+        let reg_guard = registry.clone();
+        let id_guard = task_id_clone.clone();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            crate::tasks::import_task::run_import_task_with(
+                root,
+                secrets,
+                PathBuf::from(path),
+                registry,
+                task_id_clone,
+                force.unwrap_or(false),
+            );
+        }));
+        if outcome.is_err() {
+            reg_guard.ensure_terminal_on_exit(
+                &id_guard,
+                crate::tasks::TaskType::ImportParse,
+                "The import worker stopped unexpectedly.",
+            );
+        }
     });
     Ok(crate::tasks::TaskHandle {
         task_id,
@@ -685,13 +711,31 @@ fn spawn_task(
 ) -> crate::tasks::TaskHandle {
     let state = app.state::<AppState>();
     let task_id = crate::tasks::new_task_id(prefix);
-    state.tasks.register(&task_id);
+    let stages = match task_type {
+        crate::tasks::TaskType::PdfExport => 3,
+        crate::tasks::TaskType::IndexEmbed => 3,
+        _ => 6,
+    };
+    state.tasks.register_pending(&task_id, task_type, stages);
     let root = state.library_root.clone();
     let registry = state.tasks.clone();
     let secrets: std::sync::Arc<dyn crate::keychain::SecretStore> =
         std::sync::Arc::new(crate::keychain::OsKeychain);
     let id = task_id.clone();
-    std::thread::spawn(move || work(root, secrets, registry, id));
+    std::thread::spawn(move || {
+        let reg_guard = registry.clone();
+        let id_guard = id.clone();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            work(root, secrets, registry, id);
+        }));
+        if outcome.is_err() {
+            reg_guard.ensure_terminal_on_exit(
+                &id_guard,
+                task_type,
+                "The background worker stopped unexpectedly.",
+            );
+        }
+    });
     crate::tasks::TaskHandle { task_id, task_type }
 }
 
@@ -721,37 +765,57 @@ pub fn start_export(
 }
 
 #[tauri::command]
-pub fn preview_delete_question(app: AppHandle, question_id: i64) -> Result<crate::delete::DeletePreview, String> {
-    let state = app.state::<AppState>();
-    with_lib(&state, |lib| crate::delete::preview_question(lib, question_id))
+pub async fn preview_delete_question(
+    app: AppHandle,
+    question_id: i64,
+) -> Result<crate::delete::DeletePreview, String> {
+    spawn_cmd(app, move |state| {
+        with_lib(state, |lib| crate::delete::preview_question(lib, question_id))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn delete_question(
+pub async fn delete_question(
     app: AppHandle,
     question_id: i64,
     force: bool,
 ) -> Result<crate::delete::DeleteUndo, String> {
-    let state = app.state::<AppState>();
-    with_lib(&state, |lib| crate::delete::delete_question(lib, question_id, force))
+    spawn_cmd(app, move |state| {
+        with_lib(state, |lib| crate::delete::delete_question(lib, question_id, force))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn preview_delete_import(app: AppHandle, import_id: i64) -> Result<crate::delete::DeletePreview, String> {
-    let state = app.state::<AppState>();
-    with_lib(&state, |lib| crate::delete::preview_import(lib, import_id))
+pub async fn preview_delete_import(
+    app: AppHandle,
+    import_id: i64,
+) -> Result<crate::delete::DeletePreview, String> {
+    spawn_cmd(app, move |state| {
+        with_lib(state, |lib| crate::delete::preview_import(lib, import_id))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn delete_import(app: AppHandle, import_id: i64, force: bool) -> Result<crate::delete::DeleteUndo, String> {
-    let state = app.state::<AppState>();
-    with_lib(&state, |lib| crate::delete::delete_import(lib, import_id, force))
+pub async fn delete_import(
+    app: AppHandle,
+    import_id: i64,
+    force: bool,
+) -> Result<crate::delete::DeleteUndo, String> {
+    spawn_cmd(app, move |state| {
+        with_lib(state, |lib| crate::delete::delete_import(lib, import_id, force))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn restore_deleted(app: AppHandle, undo: crate::delete::DeleteUndo) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    with_lib(&state, |lib| crate::delete::restore(lib, &undo))
+pub async fn restore_deleted(app: AppHandle, undo: crate::delete::DeleteUndo) -> Result<(), String> {
+    spawn_cmd(app, move |state| {
+        with_lib(state, |lib| crate::delete::restore(lib, &undo))
+    })
+    .await
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -762,29 +826,37 @@ pub struct UiState {
 }
 
 #[tauri::command]
-pub fn get_ui_state(app: AppHandle) -> Result<UiState, String> {
-    let state = app.state::<AppState>();
-    with_lib(&state, |lib| {
-        Ok(UiState {
-            workspace: lib
-                .get_setting("last_workspace")?
-                .unwrap_or_else(|| "import".into()),
-            exam_id: lib
-                .get_setting("last_exam_id")?
-                .and_then(|v| v.parse().ok()),
+pub async fn get_ui_state(app: AppHandle) -> Result<UiState, String> {
+    spawn_cmd(app, |state| {
+        with_lib(state, |lib| {
+            Ok(UiState {
+                workspace: lib
+                    .get_setting("last_workspace")?
+                    .unwrap_or_else(|| "import".into()),
+                exam_id: lib
+                    .get_setting("last_exam_id")?
+                    .and_then(|v| v.parse().ok()),
+            })
         })
     })
+    .await
 }
 
 #[tauri::command]
-pub fn save_ui_state(app: AppHandle, workspace: String, exam_id: Option<i64>) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    with_lib(&state, |lib| {
-        lib.put_setting("last_workspace", &workspace)?;
-        match exam_id {
-            Some(id) => lib.put_setting("last_exam_id", &id.to_string())?,
-            None => lib.put_setting("last_exam_id", "")?,
-        }
-        Ok(())
+pub async fn save_ui_state(
+    app: AppHandle,
+    workspace: String,
+    exam_id: Option<i64>,
+) -> Result<(), String> {
+    spawn_cmd(app, move |state| {
+        with_lib(state, |lib| {
+            lib.put_setting("last_workspace", &workspace)?;
+            match exam_id {
+                Some(id) => lib.put_setting("last_exam_id", &id.to_string())?,
+                None => lib.put_setting("last_exam_id", "")?,
+            }
+            Ok(())
+        })
     })
+    .await
 }

@@ -18,7 +18,10 @@ impl Library {
         register_vec()?;
         let db_path = root.join("library.sqlite");
         let conn = Connection::open(db_path)?;
-        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;",
+        )?;
         conn.execute_batch(SCHEMA)?;
         let lib = Self { root, conn };
         lib.migrate()?;
@@ -733,6 +736,30 @@ impl Library {
         self.conn
             .query_row("SELECT COUNT(*) FROM question_embedding_meta", [], |row| row.get(0))
             .map_err(Into::into)
+    }
+
+    /// Reads an already-stored vector from sqlite-vec so similarity lookup does
+    /// not have to call a remote embedding endpoint on every row click.
+    pub fn load_question_embedding(&self, question_id: i64) -> AppResult<Option<Vec<f32>>> {
+        let blob: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT embedding FROM question_embeddings WHERE question_id = ?1",
+                params![question_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(bytes) = blob else {
+            return Ok(None);
+        };
+        if bytes.is_empty() || bytes.len() % 4 != 0 {
+            return Ok(None);
+        }
+        let vector = bytes
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        Ok(Some(vector))
     }
 
     pub fn fts_search(&self, query: &str) -> AppResult<Vec<(i64, f32)>> {
