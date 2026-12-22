@@ -55,7 +55,7 @@ export function KatexPreview({
         if (!image || image.missing || !image.data_url) {
           return (
             <p key={index} className="status-error flag">
-              Missing image: {alt || ref}
+              这张图没找到：{alt || ref}
             </p>
           );
         }

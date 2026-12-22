@@ -1,0 +1,364 @@
+import { useEffect, useState } from "react";
+import {
+  approveCleanQuestions,
+  approveQuestion,
+  deleteImport,
+  deleteQuestion,
+  importSourceDataUrl,
+  previewDeleteImport,
+  previewDeleteQuestion,
+  saveQuestion,
+} from "./api";
+import { copy, glossary, kindLabel, statusLabel, subjectLabel } from "./copy/zh-Hans";
+import { KatexPreview } from "./KatexPreview";
+import { PdfPreview } from "./PdfPreview";
+import type { ImportQueue, QuestionEdit, ReviewItem, Subject } from "./types";
+
+export type Grade = "ok" | "review" | "bad";
+
+export function gradeOf(item: ReviewItem): Grade {
+  if (item.question.images.some((image) => image.missing) || item.question.flags.some((flag) => flag.includes("Missing image"))) {
+    return "bad";
+  }
+  if (
+    item.question.flags.length > 0 ||
+    item.question.images.some((image) => image.low_resolution) ||
+    !item.question.answer_key
+  ) {
+    return "review";
+  }
+  return "ok";
+}
+
+function gradeMark(grade: Grade): string {
+  if (grade === "ok") return "● 正常";
+  if (grade === "review") return "▲ 建议核对";
+  return "✕ 图片异常";
+}
+
+function flagText(flag: string): string {
+  if (flag.includes("Missing image")) return "图片缺失";
+  if (flag.includes("Low-resolution")) return "图片偏模糊";
+  if (flag.includes("Missing answer")) return "缺答案";
+  if (flag.includes("Missing unit")) return "缺单元";
+  return flag;
+}
+
+export function ImportReview({
+  queue,
+  search,
+  selected,
+  selectedId,
+  onSelect,
+  inspector,
+  subjects,
+  onSaved,
+  onImport,
+  dragging,
+}: {
+  queue: ImportQueue[];
+  search: string;
+  selected: ReviewItem | null;
+  selectedId: number | null;
+  onSelect: (id: number) => void;
+  inspector: boolean;
+  subjects: Subject[];
+  onSaved: () => Promise<void>;
+  onImport: () => void;
+  dragging: boolean;
+}) {
+  const [filter, setFilter] = useState<"all" | "review" | "bad">("all");
+  const [note, setNote] = useState<string | null>(null);
+  const items = queue.flatMap((group) => group.items);
+  const counts = {
+    ok: items.filter((item) => gradeOf(item) === "ok" && item.question.status !== "approved").length,
+    review: items.filter((item) => gradeOf(item) === "review").length,
+    bad: items.filter((item) => gradeOf(item) === "bad").length,
+  };
+
+  if (!queue.length) {
+    return (
+      <div className={`drop-zone ${dragging ? "drop-active" : ""}`}>
+        <p>{dragging ? "松手开始导入" : copy.importEmpty}</p>
+        <button className="btn-prominent" onClick={onImport}>
+          {copy.chooseFile}
+        </button>
+      </div>
+    );
+  }
+
+  const selectedImport = queue.find((group) =>
+    group.items.some((item) => item.question.id === selectedId),
+  );
+
+  return (
+    <div className={`import-layout review-cards ${inspector ? "" : "inspector-hidden"}`}>
+      <div className="pane" role="listbox" aria-label={copy.importQueue}>
+        <div className="review-summary">
+          <p>
+            {items.length} 道题 · ● {items.filter((item) => gradeOf(item) === "ok").length} 正常 · ▲ {counts.review} 建议核对 · ✕ {counts.bad} 图片异常
+          </p>
+          <div className="chip-row">
+            <button className="btn" type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>全部</button>
+            <button className="btn" type="button" aria-pressed={filter === "review"} onClick={() => setFilter("review")}>建议核对</button>
+            <button className="btn" type="button" aria-pressed={filter === "bad"} onClick={() => setFilter("bad")}>图片异常</button>
+          </div>
+          {selectedImport && counts.ok > 0 && (
+            <button
+              className="btn-prominent"
+              type="button"
+              onClick={() =>
+                void approveCleanQuestions(selectedImport.import.id).then(async (n) => {
+                  setNote(`已入库 ${n} 道题`);
+                  await onSaved();
+                })
+              }
+            >
+              一键通过 {counts.ok} 道正常题并入库
+            </button>
+          )}
+          {note && <p className="status-ok caption">{note}</p>}
+        </div>
+        {queue.map((group) => (
+          <div key={group.import.id}>
+            <div className="queue-row muted">
+              {group.import.source_name}{" "}
+              <span>{statusLabel(group.import.status)}</span>
+              {group.import.error_text && <div className="status-error caption">{group.import.error_text}</div>}
+            </div>
+            <button
+              className="btn"
+              type="button"
+              onClick={() =>
+                void previewDeleteImport(group.import.id).then(async (preview) => {
+                  const names = preview.exams.map((exam) => exam.title).join("、");
+                  const message = names
+                    ? `这次导入的题目正在这些试卷里使用：${names}。仍要删除整次导入吗？`
+                    : "删除这次导入的全部题目？可以用 ⌘Z 撤销。";
+                  if (!window.confirm(message)) return;
+                  const undo = await deleteImport(group.import.id, preview.exams.length > 0);
+                  window.dispatchEvent(new CustomEvent("apforge-undo", { detail: undo }));
+                  await onSaved();
+                })
+              }
+            >
+              删除这次导入
+            </button>
+            {group.items
+              .filter((item) => filter === "all" || gradeOf(item) === filter)
+              .filter((item) =>
+                `${group.import.source_name} ${item.question.stem_md}`.toLowerCase().includes(search.toLowerCase()),
+              )
+              .map((item, index) => (
+                <button
+                  key={item.question.id}
+                  className="queue-row"
+                  aria-selected={selectedId === item.question.id}
+                  onClick={() => onSelect(item.question.id)}
+                  style={{ paddingLeft: item.stimulus ? 24 : 12 }}
+                >
+                  {item.stimulus ? `${glossary.stimulusGroup} · ` : ""}
+                  {kindLabel(item.question.kind)} {index + 1}{" "}
+                  <span className={gradeOf(item) === "ok" ? "status-ok" : gradeOf(item) === "bad" ? "status-error" : "status-review"}>
+                    {item.question.status === "approved" ? glossary.approved : gradeMark(gradeOf(item))}
+                  </span>
+                </button>
+              ))}
+          </div>
+        ))}
+      </div>
+      <section className="preview" aria-label={copy.preview}>
+        {selected ? (
+          <QuestionCard item={selected} subjects={subjects} onSaved={onSaved} />
+        ) : (
+          <p className="muted">{copy.selectQuestion}</p>
+        )}
+      </section>
+      {inspector && selected && selectedImport && (
+        <aside className="pane inspector-pane" aria-label="原页对照">
+          <OriginalPage importId={selectedImport.import.id} item={selected} />
+          <div style={{ padding: 16 }}>
+            <p className={gradeOf(selected) === "ok" ? "status-ok" : gradeOf(selected) === "bad" ? "status-error" : "status-review"}>
+              {gradeMark(gradeOf(selected))}
+            </p>
+            {selected.question.flags.map((flag) => (
+              <p key={flag} className="flag status-review">{flagText(flag)}</p>
+            ))}
+            <button
+              className="btn"
+              type="button"
+              onClick={() =>
+                void previewDeleteQuestion(selected.question.id).then(async (preview) => {
+                  const names = preview.exams.map((exam) => exam.title).join("、");
+                  const message = names
+                    ? `这道题正在这些试卷里使用：${names}。仍要删除吗？`
+                    : "删除这道题？可以用 ⌘Z 撤销。";
+                  if (!window.confirm(message)) return;
+                  const undo = await deleteQuestion(selected.question.id, preview.exams.length > 0);
+                  window.dispatchEvent(new CustomEvent("apforge-undo", { detail: undo }));
+                  await onSaved();
+                })
+              }
+            >
+              删除这道题
+            </button>
+          </div>
+        </aside>
+      )}
+    </div>
+  );
+}
+
+function OriginalPage({ importId, item }: { importId: number; item: ReviewItem }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    importSourceDataUrl(importId).then(setUrl).catch(() => setUrl(null));
+  }, [importId]);
+  return (
+    <div className="original-page">
+      <h2>原页对照</h2>
+      {url ? (
+        <PdfPreview dataUrl={url} label="原 PDF 页面" />
+      ) : (
+        <p className="caption">这份文件没有可显示的原页。下面是识别出的文字。</p>
+      )}
+      <KatexPreview markdown={item.question.stem_md} images={item.question.images} />
+    </div>
+  );
+}
+
+function QuestionCard({
+  item,
+  subjects,
+  onSaved,
+}: {
+  item: ReviewItem;
+  subjects: Subject[];
+  onSaved: () => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<QuestionEdit>(toEdit(item));
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraft(toEdit(item));
+    setMessage(null);
+    setSourceOpen(false);
+  }, [item.question.id]);
+
+  async function save(next = draft) {
+    setMessage(null);
+    try {
+      await saveQuestion(next);
+      await onSaved();
+      setMessage(copy.saved);
+    } catch (err) {
+      setMessage(String(err));
+    }
+  }
+
+  return (
+    <div className="question-card">
+      <p className="muted">
+        {kindLabel(draft.kind)} · 第 {draft.unit || "—"} 单元 · {subjectLabel(item.question.subject_code, item.question.subject_code)}
+      </p>
+      {item.stimulus && (
+        <div className="stimulus-block">
+          <h2>{item.stimulus.title || copy.stimulus}</h2>
+          <KatexPreview markdown={item.stimulus.body_md} images={item.stimulus.images} />
+        </div>
+      )}
+      <KatexPreview markdown={draft.stem_md} images={item.question.images} />
+      {draft.choices.map((choice) => (
+        <label key={choice.key} className="choice-line">
+          <input
+            type="radio"
+            name="answer"
+            checked={draft.answer_key === choice.key}
+            onChange={() => {
+              const next = { ...draft, answer_key: choice.key };
+              setDraft(next);
+              void save(next);
+            }}
+          />
+          <strong>{choice.key}.</strong>
+          <KatexPreview markdown={choice.text_md} images={item.question.images} />
+        </label>
+      ))}
+      {item.question.images.some((image) => image.missing) && (
+        <p className="status-error">这张图没找到。可以在公式源码里改路径，或删掉这张图的引用。</p>
+      )}
+      <button className="btn" type="button" onClick={() => setSourceOpen((v) => !v)}>
+        {sourceOpen ? "收起公式源码" : "编辑公式源码"}
+      </button>
+      {sourceOpen && (
+        <div className="source-split">
+          <label className="field">
+            题干源码
+            <textarea value={draft.stem_md} onChange={(e) => setDraft({ ...draft, stem_md: e.target.value })} />
+          </label>
+          <KatexPreview markdown={draft.stem_md} images={item.question.images} />
+        </div>
+      )}
+      <label className="field">
+        {copy.unit}
+        <input value={draft.unit ?? ""} onChange={(e) => setDraft({ ...draft, unit: e.target.value })} />
+      </label>
+      <label className="field">
+        {copy.kind}
+        <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
+          <option value="mcq">{glossary.mcq}</option>
+          <option value="frq">{glossary.frq}</option>
+        </select>
+      </label>
+      <label className="field">
+        {copy.subject}
+        <select value={draft.subject_id} onChange={(e) => setDraft({ ...draft, subject_id: Number(e.target.value) })}>
+          {subjects.map((subject) => (
+            <option key={subject.id} value={subject.id}>
+              {subjectLabel(subject.code, subject.name)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="editor-actions">
+        <button className="btn" type="button" onClick={() => void save()}>
+          {copy.saveEdits}
+        </button>
+        {item.question.status !== "approved" && (
+          <button
+            className="btn-prominent"
+            type="button"
+            onClick={() =>
+              void approveQuestion(item.question.id)
+                .then(() => onSaved())
+                .catch((err) => setMessage(String(err)))
+            }
+          >
+            {glossary.approve}
+          </button>
+        )}
+        {message && <span className="caption">{message}</span>}
+      </div>
+    </div>
+  );
+}
+
+function toEdit(item: ReviewItem): QuestionEdit {
+  return {
+    id: item.question.id,
+    subject_id: item.question.subject_id,
+    kind: item.question.kind,
+    stem_md: item.question.stem_md,
+    choices: item.question.choices,
+    answer_key: item.question.answer_key,
+    scoring_notes_md: item.question.scoring_notes_md,
+    explanation_md: item.question.explanation_md,
+    unit: item.question.unit,
+    skill: item.question.skill,
+    difficulty: item.question.difficulty,
+    tags: item.question.tags.filter((tag) => tag !== "missing-image" && tag !== "low-resolution"),
+    source_year: item.question.source_year,
+    alt_text: item.question.images[0]?.alt_text ?? "",
+  };
+}
