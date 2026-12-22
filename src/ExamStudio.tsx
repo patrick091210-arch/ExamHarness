@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import {
   addExamItem,
   compileExam,
+  compileOutcome,
+  startCompile,
+  waitForTask,
   composeExam,
   examPdfDataUrl,
   exportExam,
   startExport,
-  waitForTask,
   getExam,
   listApproved,
   loadMockBank,
@@ -19,6 +21,15 @@ import {
 import { KatexPreview } from "./KatexPreview";
 import { PdfPreview } from "./PdfPreview";
 import type { CompileOutcome, ExamRecord, QaReport, QuestionRecord, Subject } from "./types";
+import { engineLabel, inspectorNote, statusLabel, subjectLabel } from "./copy/zh-Hans";
+import { RepairChangeSheet, type RepairChange } from "./RepairChangeSheet";
+
+function templateLabel(template: string): string {
+  if (template === "ap_mcq") return "选择题卷";
+  if (template === "ap_frq") return "简答题卷";
+  if (template === "mixed") return "混合卷";
+  return template;
+}
 
 const DEFAULT_REQUEST =
   "微积分 BC 第 3 单元，2 道选择题、1 道简答题，45 分钟，中等难度，要有图";
@@ -89,6 +100,7 @@ export function ExamStudio({
   const [error, setError] = useState<string | null>(null);
   const [exportNote, setExportNote] = useState<string | null>(null);
   const [bankNote, setBankNote] = useState<string | null>(null);
+  const [repairChange, setRepairChange] = useState<RepairChange | null>(null);
 
   const selected = useMemo(
     () => exam?.items.find((item) => item.question_id === selectedId) ?? exam?.items[0] ?? null,
@@ -145,7 +157,12 @@ export function ExamStudio({
   useEffect(() => {
     if (!exam || exam.items.length === 0) return;
     const handle = window.setTimeout(() => {
-      void compilePreview();
+      void compileExam(exam.id)
+        .then((outcome) => {
+          setCompile(outcome);
+          applyExam(outcome.exam);
+        })
+        .catch((err) => setError(String(err)));
     }, 1500);
     return () => window.clearTimeout(handle);
     // D11: recompile 1.5s after the exam contents change.
@@ -173,7 +190,7 @@ export function ExamStudio({
   }
 
   async function compose() {
-    setBusy("Composing");
+    setBusy("正在组卷");
     setError(null);
     setExportNote(null);
     try {
@@ -208,12 +225,15 @@ export function ExamStudio({
 
   async function compilePreview() {
     if (!exam) return;
-    setBusy("Compiling");
+      setBusy("正在生成预览");
     setError(null);
     try {
       const report = await qaExam(exam.id);
       setQa(report);
-      const outcome = await compileExam(exam.id);
+      const handle = await startCompile(exam.id);
+      window.dispatchEvent(new CustomEvent("apforge-task-open"));
+      await waitForTask(handle.taskId);
+      const outcome = await compileOutcome(exam.id);
       setCompile(outcome);
       applyExam(outcome.exam);
       if (outcome.student.tectonic_status !== "succeeded") {
@@ -231,7 +251,7 @@ export function ExamStudio({
 
   async function exportFiles() {
     if (!exam) return;
-    setBusy("Exporting");
+    setBusy("正在导出");
     setError(null);
     try {
       const { open, save } = await import("@tauri-apps/plugin-dialog");
@@ -268,11 +288,11 @@ export function ExamStudio({
   }
 
   async function ensureBank() {
-    setBusy("Loading bank");
+    setBusy("正在载入示例题");
     try {
       const approved = await loadMockBank();
       setBank(await listApproved());
-      setBankNote(`Loaded ${approved} approved mock questions.`);
+      setBankNote(`已载入 ${approved} 道示例题。`);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -283,7 +303,7 @@ export function ExamStudio({
   if (!exam) {
     return (
       <div className={`studio-layout ${inspector ? "" : "inspector-hidden"}`}>
-        <section className="pane studio-request" aria-label="Exam request">
+        <section className="pane studio-request" aria-label="组卷要求">
           <RequestForm
             request={request}
             setRequest={setRequest}
@@ -327,7 +347,7 @@ export function ExamStudio({
 
   return (
     <div className={`studio-layout ${inspector ? "" : "inspector-hidden"}`}>
-      <section className="pane studio-request" aria-label="Exam request">
+      <section className="pane studio-request" aria-label="组卷要求">
         <RequestForm
           request={request}
           setRequest={setRequest}
@@ -354,7 +374,7 @@ export function ExamStudio({
           bankNote={bankNote}
         />
       </section>
-      <section className="pane studio-items" aria-label="Selected questions">
+      <section className="pane studio-items" aria-label="已选题目">
         <div className="studio-item-actions">
           <button className="btn" type="button" onClick={() => void move(-1)} disabled={!selected}>
             上移
@@ -456,7 +476,7 @@ export function ExamStudio({
             <div>
               <KatexPreview markdown={item.question.stem_md} images={item.question.images} />
             </div>
-            {item.reason && <div className="caption">{item.reason}</div>}
+            {item.reason && <div className="caption">{inspectorNote(item.reason)}</div>}
             {exam.failing_question_id === item.question_id && (
               <div className="status-error">这道题排版出错</div>
             )}
@@ -487,8 +507,8 @@ export function ExamStudio({
           </label>
         </div>
       </section>
-      <section className="studio-preview" aria-label="PDF preview">
-        <div className="preview-toggle" role="tablist" aria-label="Edition">
+      <section className="studio-preview" aria-label="试卷预览">
+        <div className="preview-toggle" role="tablist" aria-label="试卷版本">
           <button
             className="btn"
             role="tab"
@@ -518,26 +538,26 @@ export function ExamStudio({
         {busy && <p className="caption studio-busy">{busy}…</p>}
         {error && <p className="status-error error-banner">{error}</p>}
         {exportNote && <p className="status-ok error-banner">{exportNote}</p>}
-        <PdfPreview dataUrl={pdfUrl} label={`${variant} exam preview`} />
+        <PdfPreview dataUrl={pdfUrl} label={variant === "teacher" ? "解析卷预览" : "学生卷预览"} />
       </section>
       {inspector && (
-        <aside className="pane inspector-pane" aria-label="Exam inspector">
+        <aside className="pane inspector-pane" aria-label="试卷详情">
           <div className="inspector-body">
             <h2>试卷信息</h2>
             <p>{exam.title}</p>
             <p className="muted">
-              {exam.subject_code || "—"} · {exam.template} · {exam.status}
+              {subjectLabel(exam.subject_code || "", exam.subject_code || "—")} · {templateLabel(exam.template)} · {statusLabel(exam.status)}
             </p>
             {exam.coverage && (
               <>
                 <h3>考点覆盖</h3>
                 <p className="caption">
-                  单元 {exam.coverage.units.join(", ") || "—"} · {exam.coverage.mcq_count} MCQ ·{" "}
-                  {exam.coverage.frq_count} FRQ · {exam.coverage.figure_count} figures
+                  单元 {exam.coverage.units.join(", ") || "—"} · {exam.coverage.mcq_count} 道选择题 ·{" "}
+                  {exam.coverage.frq_count} 道简答题 · {exam.coverage.figure_count} 张图
                 </p>
                 {exam.coverage.notes.map((note) => (
                   <p key={note} className="caption">
-                    {note}
+                    {inspectorNote(note)}
                   </p>
                 ))}
               </>
@@ -566,10 +586,31 @@ export function ExamStudio({
                   {(variant === "teacher" ? compile.teacher : compile.student).tectonic_status === "succeeded"
                     ? "排版完成"
                     : "排版未完成"}{" "}
-                  · {compile.engine} · {variant === "teacher" ? "解析卷" : "学生卷"}
+                  · {engineLabel(compile.engine)} · {variant === "teacher" ? "解析卷" : "学生卷"}
                 </p>
                 {compile.repair_attempts > 0 && (
-                  <p className="caption">已自动修复 {compile.repair_attempts} 处排版问题</p>
+                  <p className="caption">
+                    {compile.repaired_notes?.[0]?.question_number
+                      ? `自动修复了第 ${compile.repaired_notes[0].question_number} 题`
+                      : `已自动修复 ${compile.repair_attempts} 处排版问题`}
+                    {compile.repaired_notes?.[0] && (
+                      <button
+                        className="btn"
+                        type="button"
+                        onClick={() => {
+                          const note = compile.repaired_notes?.[0];
+                          if (!note) return;
+                          setRepairChange({
+                            questionNumber: note.question_number,
+                            before: note.before,
+                            after: note.after,
+                          });
+                        }}
+                      >
+                        查看改动
+                      </button>
+                    )}
+                  </p>
                 )}
                 {(variant === "teacher" ? compile.teacher : compile.student).tectonic_status !== "succeeded" &&
                   (variant === "teacher" ? compile.teacher.log_text : compile.student.log_text) && (
@@ -584,6 +625,7 @@ export function ExamStudio({
           </div>
         </aside>
       )}
+      {repairChange && <RepairChangeSheet change={repairChange} onClose={() => setRepairChange(null)} />}
     </div>
   );
 }
@@ -666,7 +708,7 @@ function RequestForm(props: {
         <select value={props.subjectCode} onChange={(e) => props.setSubjectCode(e.target.value)}>
           {props.subjects.map((subject) => (
             <option key={subject.id} value={subject.code}>
-              {subject.name}
+              {subjectLabel(subject.code, subject.name)}
             </option>
           ))}
         </select>

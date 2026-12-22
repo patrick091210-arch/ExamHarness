@@ -189,7 +189,7 @@ pub fn compose_exam(
     let mut notes = selection.coverage_notes;
     if ignored > 0 {
         notes.push(format!(
-            "Ignored {ignored} selected item(s) that were not approved candidates for this blueprint."
+            "有 {ignored} 道入选题目不符合这次组卷要求，已跳过。"
         ));
     }
     chosen = enforce_stimulus_integrity(lib, chosen)?;
@@ -272,7 +272,7 @@ fn retrieve_candidates(
     }
     if cards.is_empty() {
         return Err(AppError::msg(
-            "No approved questions match this blueprint. Import and approve items, or loosen the filters.",
+            "题库里没有符合这份要求的已入库题目。先核对并入库，或放宽单元和难度。",
         ));
     }
     Ok(cards)

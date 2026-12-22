@@ -74,6 +74,12 @@ export async function startCompose(request: unknown): Promise<{ taskId: string }
 export async function startExport(examId: number, destDir: string | null): Promise<{ taskId: string }> {
   return invoke("start_export", { examId, destDir });
 }
+export async function startCompile(examId: number): Promise<{ taskId: string }> {
+  return invoke("start_compile", { examId });
+}
+export async function continueWait(taskId: string): Promise<boolean> {
+  return invoke("continue_wait", { taskId });
+}
 
 export async function startImport(
   path: string,
@@ -94,11 +100,18 @@ export async function importSourceDataUrl(importId: number): Promise<string | nu
  *  progress panel in the next change listens to events instead. */
 export async function waitForTask(taskId: string): Promise<void> {
   for (;;) {
-    const snaps = await invoke<{ latest: { taskId: string; status: string; liveMessage: string; recoverableError?: { friendlyMessage: string } } }[]>(
+    const snaps = await invoke<{ latest: { taskId: string; status: string; liveMessage: string; recoverableError?: { friendlyMessage: string; suggestedAction?: { id: string } } } }[]>(
       "list_tasks",
     );
     const snap = snaps.find((s) => s.latest.taskId === taskId);
     if (snap && ["completed", "failed", "cancelled"].includes(snap.latest.status)) {
+      const waiting =
+        snap.latest.status === "failed" &&
+        snap.latest.recoverableError?.suggestedAction?.id === "wait_more";
+      if (waiting) {
+        await new Promise((resolve) => window.setTimeout(resolve, 200));
+        continue;
+      }
       if (snap.latest.status === "failed") {
         throw new Error(snap.latest.recoverableError?.friendlyMessage || snap.latest.liveMessage);
       }
@@ -263,6 +276,9 @@ export async function qaExam(examId: number): Promise<QaReport> {
 
 export async function compileExam(examId: number): Promise<CompileOutcome> {
   return invoke("compile_exam", { examId });
+}
+export async function compileOutcome(examId: number): Promise<CompileOutcome> {
+  return invoke("compile_outcome", { examId });
 }
 
 export async function exportExam(examId: number): Promise<ExportOutcome> {

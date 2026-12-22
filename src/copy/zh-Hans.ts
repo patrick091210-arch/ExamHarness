@@ -182,9 +182,57 @@ export const copy = {
 } as const;
 
 export function subjectLabel(code: string, fallback: string): string {
-  if (code === "CALC_BC") return "AP 微积分 BC";
-  if (code === "CALC_AB") return "AP 微积分 AB";
+  if (code === "CALC_BC" || fallback === "AP Calculus BC") return "AP 微积分 BC";
+  if (code === "CALC_AB" || fallback === "AP Calculus AB") return "AP 微积分 AB";
   return fallback;
+}
+
+export function inspectorNote(note: string): string {
+  if (note === "Selected from the local bank.") return "题目选自本地题库。";
+  if (note === "Added from the bank.") return "从题库加入。";
+  if (note === "Matches the unit and difficulty.") return "符合单元和难度要求。";
+  if (note === "At least one selected item keeps its figure.") return "至少保留了一道带图的题。";
+  const excluded = note.match(/^Items from (\d+) or later were excluded\.$/);
+  if (excluded) return `已排除 ${excluded[1]} 年及以后的题目。`;
+  return note;
+}
+
+export function friendlyImportError(text: string): string {
+  const lower = text.toLowerCase();
+  if (text === "deleted") return "这次导入已删除。";
+  if (text.includes("没有运行") || text.includes("没有完成") || text.includes("已取消")) return text;
+  if (
+    lower.includes("error sending request") ||
+    lower.includes("connection refused") ||
+    lower.includes("dns error")
+  ) {
+    if (
+      lower.includes(":1234") ||
+      lower.includes("chat/completions") ||
+      lower.includes("/v1/models") ||
+      lower.includes("/v1/embeddings")
+    ) {
+      return "LM Studio 没有运行。打开 LM Studio 并加载模型后再试。";
+    }
+    if (lower.includes(":11434") || lower.includes("ollama")) {
+      return "Ollama 没有运行。打开 Ollama 应用后再试。";
+    }
+    if (lower.includes("file-urls") || lower.includes("extract-results") || lower.includes("mineru") || lower.includes("/api/v4/")) {
+      return "文档识别服务没有运行。请确认识别服务已启动、地址正确。";
+    }
+    if (lower.includes("127.0.0.1") || lower.includes("localhost")) {
+      return "本机服务没有运行。请确认本机服务已启动、地址正确。";
+    }
+    return "联网服务没有运行。请确认服务已启动、地址正确。";
+  }
+  return text.replace(/^Error:\s*/, "");
+}
+
+export function engineLabel(engine: string): string {
+  if (engine === "tectonic") return "内置排版";
+  if (engine === "xelatex") return "系统 XeLaTeX";
+  if (engine === "pdflatex") return "系统 pdflatex";
+  return engine;
 }
 
 export function statusLabel(status: string): string {

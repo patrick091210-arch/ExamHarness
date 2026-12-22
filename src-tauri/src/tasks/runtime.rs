@@ -124,6 +124,7 @@ impl Drop for CleanupGuard {
 
 struct TaskEntry {
     cancel: CancelToken,
+    wait_more: Arc<AtomicBool>,
     latest: Option<TaskProgressEvent>,
     activity: Vec<String>,
     last_emit: Option<Instant>,
@@ -153,6 +154,7 @@ impl TaskRegistry {
             task_id.to_string(),
             TaskEntry {
                 cancel: token.clone(),
+                wait_more: Arc::new(AtomicBool::new(false)),
                 latest: None,
                 activity: Vec::new(),
                 last_emit: None,
@@ -168,6 +170,23 @@ impl TaskRegistry {
             .unwrap()
             .get(task_id)
             .map(|entry| entry.cancel.clone())
+    }
+
+    pub fn request_wait_more(&self, task_id: &str) -> bool {
+        let map = self.inner.lock().unwrap();
+        if let Some(entry) = map.get(task_id) {
+            entry.wait_more.store(true, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn take_wait_more(&self, task_id: &str) -> bool {
+        let map = self.inner.lock().unwrap();
+        map.get(task_id)
+            .map(|entry| entry.wait_more.swap(false, Ordering::SeqCst))
+            .unwrap_or(false)
     }
 
     pub fn cancel(&self, task_id: &str) -> bool {
@@ -246,7 +265,7 @@ pub struct TaskContext {
     pub task_type: TaskType,
     pub cancel: CancelToken,
     pub cleanup: CleanupGuard,
-    registry: Arc<TaskRegistry>,
+    pub registry: Arc<TaskRegistry>,
     started: Instant,
     seq: u64,
     stage_index: u8,
@@ -416,6 +435,44 @@ impl TaskContext {
             Some(summary),
         );
         self.cleanup.disarm();
+    }
+
+    /// Shows a recoverable failure without cleaning partial files, so the
+    /// same task can resume after the teacher chooses 继续等待.
+    pub fn pause_for_action(&mut self, err: &AppError, service_hint: Option<&str>) {
+        let recoverable = classify(err, service_hint);
+        let pct = self
+            .registry
+            .inner
+            .lock()
+            .unwrap()
+            .get(&self.id)
+            .map(|e| e.last_pct)
+            .unwrap_or(0.0);
+        self.seq += 1;
+        let event = TaskProgressEvent {
+            task_id: self.id.clone(),
+            task_type: self.task_type,
+            seq: self.seq,
+            stage_id: self.stage_id.clone(),
+            stage_label: self.stage_label.clone(),
+            stage_index: self.stage_index,
+            total_stages: self.total_stages,
+            status: TaskStatus::Failed,
+            progress_pct: pct,
+            current_item: None,
+            total_items: None,
+            item_unit: None,
+            attempt: None,
+            max_attempts: None,
+            heartbeat: false,
+            live_message: recoverable.friendly_message.clone(),
+            technical_detail: Some(err.to_string()),
+            elapsed_ms: self.started.elapsed().as_millis() as u64,
+            recoverable_error: Some(recoverable),
+            summary: None,
+        };
+        self.registry.publish(event);
     }
 
     pub fn fail(&mut self, err: &AppError, service_hint: Option<&str>) {

@@ -26,7 +26,8 @@ export type SuggestedActionId =
   | "approve_clean"
   | "export_student"
   | "export_teacher"
-  | "copy_diagnostics";
+  | "copy_diagnostics"
+  | "view_change";
 
 export interface SuggestedAction {
   id: SuggestedActionId | string;

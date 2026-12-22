@@ -69,12 +69,12 @@ body,
 #root {
   margin: 0;
   height: 100%;
-  overflow: hidden;
+  overflow: auto;
   background: transparent;
   color: var(--label);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
   font-size: 13px;
-  line-height: 16px;
+  line-height: 1.35;
 }
 
 button,
@@ -116,8 +116,19 @@ textarea:focus-visible,
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .sidebar {
+  .sidebar,
+  .task-overlay,
+  .wizard-backdrop {
     background: var(--bg-window);
+  }
+}
+
+@media (prefers-contrast: more) {
+  .btn,
+  .btn-prominent,
+  .queue-row,
+  .launch-card {
+    border-color: var(--separator);
   }
 }
 
@@ -739,11 +750,38 @@ fieldset.field input[type="radio"] {
   color: var(--label-2);
   font-size: 11px;
 }
+.task-summary {
+  margin-top: 12px;
+}
+.task-summary p {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
 .task-summary ul {
   display: flex;
-  gap: 12px;
+  flex-direction: column;
+  gap: 4px;
   list-style: none;
   padding: 0;
+  margin: 0;
+}
+.task-summary li {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.repair-sheet {
+  max-width: 560px;
+}
+.repair-compare {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+}
+.repair-compare section {
+  padding: 12px;
+  border: 1px solid var(--separator);
+  border-radius: 8px;
+  background: var(--bg-window);
 }
 .task-details { margin-top: 12px; }
 .task-details pre {
@@ -776,6 +814,7 @@ fieldset.field input[type="radio"] {
 }
 .task-capsule-retrying { color: var(--status-review); }
 .task-capsule-failed { color: var(--status-error); }
+.task-capsule-cancelled { color: var(--text-secondary); }
 .task-capsule-done { color: var(--status-ok); }
 .task-gallery {
   height: 100%;
@@ -1045,8 +1084,12 @@ fieldset.field input[type="radio"] {
   margin: 8px 0;
 }
 
-.question-card .choice-line input {
+.question-card .choice-line input[type="radio"] {
   width: auto;
   min-height: 16px;
   margin-top: 2px;
+}
+
+.source-split .field input {
+  width: 100%;
 }

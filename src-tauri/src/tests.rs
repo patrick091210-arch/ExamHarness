@@ -181,6 +181,32 @@ fn mock_ingest_import_review_save() {
     let reviewed = lib.load_question(first.id).unwrap();
     assert!(reviewed.stem_md.contains("(reviewed)"));
 
+    let mut edited_choices = first.choices.clone();
+    edited_choices[0].text_md = "edited choice text".into();
+    save_edit(
+        &lib,
+        &QuestionEdit {
+            id: first.id,
+            subject_id: first.subject_id,
+            kind: first.kind.clone(),
+            stem_md: reviewed.stem_md.clone(),
+            choices: edited_choices,
+            answer_key: first.answer_key.clone(),
+            scoring_notes_md: first.scoring_notes_md.clone(),
+            explanation_md: first.explanation_md.clone(),
+            unit: first.unit.clone(),
+            skill: first.skill.clone(),
+            difficulty: first.difficulty,
+            tags: first.tags.clone(),
+            source_year: first.source_year,
+            alt_text: Some("Velocity graph".into()),
+        },
+        None,
+    )
+    .unwrap();
+    let saved_choice = lib.load_question(first.id).unwrap();
+    assert_eq!(saved_choice.choices[0].text_md, "edited choice text");
+
     approve_question(&lib, &secrets, first.id).unwrap();
     approve_question(&lib, &secrets, items[1].question.id).unwrap();
     let missing = approve_question(&lib, &secrets, frq.question.id);
@@ -662,6 +688,7 @@ fn mock_fixture_path_does_not_contain_build_checkout() {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "macOS Keychain can show a SecurityAgent prompt that blocks unattended cargo test"]
 fn macos_keychain_roundtrip() {
     use crate::keychain::OsKeychain;
     let store = OsKeychain;
@@ -750,6 +777,14 @@ fn live_mineru_missing_key_fails_without_http() {
         .to_string();
     assert!(started.elapsed().as_secs() < 2, "missing key should fail immediately");
     assert!(err.contains("MinerU API key"), "{err}");
+}
+
+#[test]
+fn repair_markdown_closes_the_broken_dfrac_stem() {
+    assert_eq!(
+        crate::compile::repair_markdown("Evaluate $\\dfrac{1}{2$."),
+        "Evaluate $\\dfrac{1}{2}$."
+    );
 }
 
 #[test]

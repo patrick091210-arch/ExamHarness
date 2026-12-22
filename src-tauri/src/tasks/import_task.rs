@@ -67,10 +67,19 @@ pub fn run_import_task_with(
         .unwrap_or_else(|| registry.register(&task_id));
     let mut ctx = TaskContext::new(task_id, TaskType::ImportParse, 6, cancel, registry);
     let mut import_id: Option<i64> = None;
+    let mut service_hint: Option<&'static str> = None;
 
     let result = (|| -> AppResult<TaskSummary> {
         let lib = open_task_library(&root)?;
-        run_stages(&lib, secrets.as_ref(), &source, &mut ctx, &mut import_id, force)
+        run_stages(
+            &lib,
+            secrets.as_ref(),
+            &source,
+            &mut ctx,
+            &mut import_id,
+            force,
+            &mut service_hint,
+        )
     })();
 
     match result {
@@ -83,9 +92,10 @@ pub fn run_import_task_with(
         }
         Err(err) => {
             if let (Ok(lib), Some(id)) = (Library::open(&root), import_id) {
-                let _ = lib.set_import_status(id, "failed", Some(&err.to_string()), true);
+                let friendly = crate::tasks::errors::classify(&err, service_hint).friendly_message;
+                let _ = lib.set_import_status(id, "failed", Some(&friendly), true);
             }
-            ctx.fail(&err, None);
+            ctx.fail(&err, service_hint);
         }
     }
 }
@@ -97,6 +107,7 @@ fn run_stages(
     ctx: &mut TaskContext,
     import_id_out: &mut Option<i64>,
     force: bool,
+    service_hint: &mut Option<&'static str>,
 ) -> AppResult<TaskSummary> {
     ctx.checkpoint()?;
     if !source.exists() {
@@ -158,6 +169,7 @@ fn run_stages(
     ctx.heartbeat("识别服务正在处理");
     pause(ctx)?;
     ctx.checkpoint()?;
+    *service_hint = Some("mineru");
     let parser = build_parser_for(lib, secrets)?;
     let cancel_flag = ctx.cancel.clone();
     let recognize_started = std::time::Instant::now();
@@ -172,7 +184,10 @@ fn run_stages(
             let ctx = unsafe { &mut *ctx_ptr };
             emit_parse_tick(ctx, &tick, recognize_started.elapsed().as_secs());
         };
-        parser.parse_file_with(source, &partial, &mut on_tick, &cancel)?
+        let wait_registry = ctx.registry.clone();
+        let wait_id = ctx.id.clone();
+        let wait_more = || wait_registry.take_wait_more(&wait_id);
+        parser.parse_file_with_wait(source, &partial, &mut on_tick, &cancel, &wait_more)?
     };
     let pages = page_count(&parsed);
     ctx.progress_items(pages, pages.max(1), "页", &format!("识别完成，共 {pages} 页"));
@@ -209,6 +224,7 @@ fn run_stages(
     );
     pause(ctx)?;
     ctx.checkpoint()?;
+    *service_hint = Some("lmstudio");
     let splitter = build_splitter_for(lib, secrets)?;
     let cancel_flag = ctx.cancel.clone();
     let ctx_ptr = ctx as *mut TaskContext;
@@ -267,6 +283,7 @@ fn run_stages(
     for (i, item) in items.iter().enumerate() {
         ctx.checkpoint()?;
         pause(ctx)?;
+        *service_hint = Some("lmstudio");
         let _ = crate::embed::embed_question_any_status(lib, secrets, item.question.id);
         ctx.progress_items(
             (i + 1) as u32,
@@ -301,6 +318,31 @@ fn stat(label: &str, value: u32, tone: Option<&str>) -> TaskStat {
 
 fn emit_parse_tick(ctx: &mut TaskContext, tick: &crate::adapters::ParseTick, elapsed_secs: u64) {
     let waited = format!("已等待 {elapsed_secs} 秒");
+    if tick.state == "uploading" {
+        let done = tick.uploaded_bytes.unwrap_or(0);
+        let total = tick.total_bytes.unwrap_or(1).max(1);
+        let done_mb = done as f32 / (1024.0 * 1024.0);
+        let total_mb = total as f32 / (1024.0 * 1024.0);
+        let current = ((done * 1000) / total) as u32;
+        ctx.progress_items(
+            current.min(1000),
+            1000,
+            "‰",
+            &format!("已上传 {done_mb:.1} / {total_mb:.1} MB"),
+        );
+        return;
+    }
+    if tick.state == "timeout" {
+        ctx.pause_for_action(
+            &AppError::msg("MinerU is still running. Try again, or use a local endpoint."),
+            Some("mineru"),
+        );
+        return;
+    }
+    if tick.state == "stalled" {
+        ctx.heartbeat(&format!("服务器仍在处理，已等待 {elapsed_secs} 秒"));
+        return;
+    }
     match (tick.extracted_pages, tick.total_pages) {
         (Some(done), Some(total)) if total > 0 => {
             ctx.progress_items(done, total, "页", &format!("第 {done} / {total} 页 · {waited}"));

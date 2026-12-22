@@ -70,6 +70,9 @@ pub fn install_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     )?;
     let search = MenuItem::with_id(app, "search", "搜索", true, Some("CmdOrCtrl+K"))?;
     let fullscreen = PredefinedMenuItem::fullscreen(app, None)?;
+    let zoom_in = MenuItem::with_id(app, "zoom_in", "放大", true, Some("CmdOrCtrl+="))?;
+    let zoom_out = MenuItem::with_id(app, "zoom_out", "缩小", true, Some("CmdOrCtrl+-"))?;
+    let zoom_reset = MenuItem::with_id(app, "zoom_reset", "实际大小", true, Some("CmdOrCtrl+0"))?;
     let view_import = MenuItem::with_id(app, "view_import", "导入与核对", true, None::<&str>)?;
     let view_bank = MenuItem::with_id(app, "view_bank", "题库", true, None::<&str>)?;
     let view_studio = MenuItem::with_id(app, "view_studio", "组卷", true, None::<&str>)?;
@@ -83,6 +86,10 @@ pub fn install_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             &toggle_inspector,
             &search,
             &fullscreen,
+            &PredefinedMenuItem::separator(app)?,
+            &zoom_in,
+            &zoom_out,
+            &zoom_reset,
             &PredefinedMenuItem::separator(app)?,
             &view_import,
             &view_bank,

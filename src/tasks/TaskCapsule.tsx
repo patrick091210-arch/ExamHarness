@@ -8,18 +8,27 @@ export function TaskCapsule({
   onOpen: () => void;
 }) {
   if (!views.length) return null;
+  const newest = (items: TaskView[]) =>
+    items.slice().sort((a, b) => b.updatedAt - a.updatedAt)[0];
   const active = views.filter((v) => !["completed", "failed", "cancelled"].includes(v.latest.status));
-  const failed = views.find((v) => v.latest.status === "failed");
-  const done = views.find((v) => v.latest.status === "completed");
-  const lead = active[0] ?? failed ?? done ?? views[0];
+  const failed = newest(views.filter((v) => v.latest.status === "failed"));
+  const cancelled = newest(views.filter((v) => v.latest.status === "cancelled"));
+  const done = newest(views.filter((v) => v.latest.status === "completed"));
+  const terminal = newest(
+    views.filter((v) => ["failed", "cancelled", "completed"].includes(v.latest.status)),
+  );
+  const lead = newest(active) ?? terminal ?? views[0];
   const pct = Math.round(lead.shownPct);
   let label = `${shortName(lead.latest.taskType)} ${pct}%`;
   let tone = "running";
   if (active.length > 1) label = `${active.length} 项任务`;
-  else if (!active.length && failed) {
+  else if (!active.length && terminal?.latest.status === "failed" && failed) {
     label = `${shortName(failed.latest.taskType)}未完成`;
     tone = "failed";
-  } else if (!active.length && done) {
+  } else if (!active.length && terminal?.latest.status === "cancelled" && cancelled) {
+    label = `${shortName(cancelled.latest.taskType)}已取消`;
+    tone = "cancelled";
+  } else if (!active.length && terminal?.latest.status === "completed" && done) {
     label = `${shortName(done.latest.taskType)}完成`;
     tone = "done";
   } else if (lead.latest.status === "retrying") {

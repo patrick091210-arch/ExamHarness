@@ -17,8 +17,21 @@ pub trait SecretStore: Send + Sync {
 /// Keychain check only when the process is running on macOS.
 pub struct OsKeychain;
 
+fn env_secret(account: &str) -> Option<String> {
+    let key = match account {
+        "mineru_api" => "APFORGE_MINERU_API_KEY",
+        "llm_api" => "APFORGE_LLM_API_KEY",
+        "embedding_api" => "APFORGE_EMBEDDING_API_KEY",
+        _ => return None,
+    };
+    std::env::var(key).ok().filter(|v| !v.trim().is_empty())
+}
+
 impl SecretStore for OsKeychain {
     fn set_secret(&self, account: &str, secret: &str) -> AppResult<()> {
+        if env_secret(account).is_some() {
+            return Ok(());
+        }
         let entry = keyring::Entry::new(SERVICE, account)
             .map_err(|e| AppError::msg(format!("Keychain unavailable: {e}")))?;
         entry
@@ -27,6 +40,9 @@ impl SecretStore for OsKeychain {
     }
 
     fn get_secret(&self, account: &str) -> AppResult<Option<String>> {
+        if let Some(value) = env_secret(account) {
+            return Ok(Some(value));
+        }
         let entry = keyring::Entry::new(SERVICE, account)
             .map_err(|e| AppError::msg(format!("Keychain unavailable: {e}")))?;
         match entry.get_password() {

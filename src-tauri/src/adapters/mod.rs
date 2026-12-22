@@ -16,6 +16,8 @@ pub struct ParseTick {
     pub state: String,
     pub extracted_pages: Option<u32>,
     pub total_pages: Option<u32>,
+    pub uploaded_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
 }
 
 pub trait MinerUParser: Send + Sync {
@@ -26,8 +28,19 @@ pub trait MinerUParser: Send + Sync {
         &self,
         source: &Path,
         work_dir: &Path,
+        on_tick: &mut dyn FnMut(ParseTick),
+        cancel: &dyn Fn() -> bool,
+    ) -> AppResult<ParsedDocument> {
+        self.parse_file_with_wait(source, work_dir, on_tick, cancel, &|| false)
+    }
+
+    fn parse_file_with_wait(
+        &self,
+        source: &Path,
+        work_dir: &Path,
         _on_tick: &mut dyn FnMut(ParseTick),
         cancel: &dyn Fn() -> bool,
+        _wait_more: &dyn Fn() -> bool,
     ) -> AppResult<ParsedDocument> {
         if cancel() {
             return Err(crate::error::AppError::Cancelled);

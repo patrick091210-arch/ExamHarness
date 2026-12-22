@@ -311,6 +311,15 @@ pub struct CompileOutcome {
     pub teacher: CompileRecord,
     pub engine: String,
     pub repair_attempts: i64,
+    #[serde(default)]
+    pub repaired_notes: Vec<RepairNote>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RepairNote {
+    pub question_number: Option<usize>,
+    pub before: String,
+    pub after: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

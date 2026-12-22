@@ -17,7 +17,8 @@ pub struct ServiceLight {
 
 pub fn check_services(lib: &Library, secrets: &dyn SecretStore) -> AppResult<Vec<ServiceLight>> {
     let settings = load_settings(lib, secrets)?;
-    if settings.adapter_mode == "mock" {
+    let keys_saved = settings.mineru_key_saved && settings.llm_key_saved;
+    if settings.adapter_mode == "mock" && !keys_saved {
         return Ok(vec![
             light("mineru", "green", "示例模式：文档识别使用内置样题。", "none"),
             light("llm", "green", "示例模式：不需要 AI 模型。", "none"),
@@ -93,10 +94,16 @@ fn probe(service: &str, url: &str, key: Option<&str>, label: &str) -> ServiceLig
         ),
         Err(err) => {
             let text = err.to_string().to_lowercase();
-            let message = if text.contains("127.0.0.1:1234") || url.contains(":1234") {
+            let local = url.contains("127.0.0.1") || url.contains("localhost");
+            let message = if text.contains("127.0.0.1:1234")
+                || url.contains(":1234")
+                || (service == "llm" && local)
+            {
                 "LM Studio 没有运行。打开 LM Studio 并加载模型后再试。".to_string()
             } else if text.contains("127.0.0.1:11434") || url.contains(":11434") {
                 "Ollama 没有运行。打开 Ollama 应用后再试。".to_string()
+            } else if service == "mineru" && local {
+                "文档识别服务没有运行。请确认识别服务已启动、地址正确。".to_string()
             } else {
                 format!("连不上{label}。请确认服务已启动。")
             };
