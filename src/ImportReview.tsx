@@ -271,7 +271,7 @@ function QuestionCard({
         </div>
       )}
       <KatexPreview markdown={draft.stem_md} images={item.question.images} />
-      {draft.choices.map((choice, index) => (
+      {draft.choices.map((choice) => (
         <label key={choice.key} className="choice-line">
           <input
             type="radio"
@@ -285,15 +285,6 @@ function QuestionCard({
           />
           <strong>{choice.key}.</strong>
           <KatexPreview markdown={choice.text_md} images={item.question.images} />
-          <input
-            aria-label={`选项 ${choice.key}`}
-            value={choice.text_md}
-            onChange={(e) => {
-              const choices = draft.choices.slice();
-              choices[index] = { ...choice, text_md: e.target.value };
-              setDraft({ ...draft, choices });
-            }}
-          />
         </label>
       ))}
       {item.question.images.some((image) => image.missing) && (
@@ -309,6 +300,20 @@ function QuestionCard({
             <textarea value={draft.stem_md} onChange={(e) => setDraft({ ...draft, stem_md: e.target.value })} />
           </label>
           <KatexPreview markdown={draft.stem_md} images={item.question.images} />
+          {draft.choices.map((choice, index) => (
+            <label className="field" key={`source-${choice.key}`}>
+              选项 {choice.key} 源码
+              <input
+                aria-label={`选项 ${choice.key}`}
+                value={choice.text_md}
+                onChange={(e) => {
+                  const choices = draft.choices.slice();
+                  choices[index] = { ...choice, text_md: e.target.value };
+                  setDraft({ ...draft, choices });
+                }}
+              />
+            </label>
+          ))}
         </div>
       )}
       <label className="field">

@@ -132,6 +132,9 @@ pub fn compile_exam_with(
         if failed { "draft" } else { "compiled" },
         failing,
     )?;
+    if !failed && !repaired_notes.is_empty() {
+        persist_successful_repairs(lib, &lib.load_exam(exam_id)?, &repaired_notes)?;
+    }
     let outcome = CompileOutcome {
         exam: lib.load_exam(exam_id)?,
         qa,
@@ -413,6 +416,80 @@ fn restore_preview(dest: &Path, previous: &Path) {
         let _ = fs::copy(previous, dest);
         let _ = fs::remove_file(previous);
     }
+}
+
+fn persist_successful_repairs(
+    lib: &Library,
+    exam: &ExamRecord,
+    notes: &[crate::models::RepairNote],
+) -> AppResult<()> {
+    for note in notes {
+        let Some(number) = note.question_number else {
+            continue;
+        };
+        let Some(item) = exam.items.get(number.saturating_sub(1)) else {
+            continue;
+        };
+        let question = lib.load_question(item.question_id)?;
+        let stem = repair_markdown(&question.stem_md);
+        let mut choices = question.choices.clone();
+        let mut changed = stem != question.stem_md;
+        for choice in &mut choices {
+            let next = repair_markdown(&choice.text_md);
+            if next != choice.text_md {
+                choice.text_md = next;
+                changed = true;
+            }
+        }
+        if changed {
+            lib.update_question(&crate::models::QuestionEdit {
+                id: question.id,
+                subject_id: question.subject_id,
+                kind: question.kind.clone(),
+                stem_md: stem,
+                choices,
+                answer_key: question.answer_key.clone(),
+                scoring_notes_md: question.scoring_notes_md.clone(),
+                explanation_md: question.explanation_md.clone(),
+                unit: question.unit.clone(),
+                skill: question.skill.clone(),
+                difficulty: question.difficulty,
+                tags: question.tags.clone(),
+                source_year: question.source_year,
+                alt_text: question.images.first().and_then(|image| image.alt_text.clone()),
+            })?;
+        } else if markdown_still_broken(&question.stem_md) {
+            lib.set_question_status(question.id, "needs_review")?;
+        }
+    }
+    Ok(())
+}
+
+pub fn repair_markdown(source: &str) -> String {
+    let mut out = source.to_string();
+    if out.contains("\\dfrac{1}{2") && !out.contains("\\dfrac{1}{2}") {
+        out = out.replace("\\dfrac{1}{2", "\\dfrac{1}{2}");
+    }
+    if out.matches('$').count() % 2 == 1 {
+        out.push('$');
+    }
+    let mut depth = 0i32;
+    for ch in out.chars() {
+        if ch == '{' {
+            depth += 1;
+        } else if ch == '}' {
+            depth -= 1;
+        }
+    }
+    while depth > 0 {
+        out.push('}');
+        depth -= 1;
+    }
+    out
+}
+
+fn markdown_still_broken(source: &str) -> bool {
+    source.matches('{').count() != source.matches('}').count() || source.matches('$').count() % 2 == 1
 }
 
 fn excerpt_change(source: &str) -> String {

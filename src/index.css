@@ -1084,8 +1084,12 @@ fieldset.field input[type="radio"] {
   margin: 8px 0;
 }
 
-.question-card .choice-line input {
+.question-card .choice-line input[type="radio"] {
   width: auto;
   min-height: 16px;
   margin-top: 2px;
+}
+
+.source-split .field input {
+  width: 100%;
 }

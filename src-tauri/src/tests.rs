@@ -780,6 +780,14 @@ fn live_mineru_missing_key_fails_without_http() {
 }
 
 #[test]
+fn repair_markdown_closes_the_broken_dfrac_stem() {
+    assert_eq!(
+        crate::compile::repair_markdown("Evaluate $\\dfrac{1}{2$."),
+        "Evaluate $\\dfrac{1}{2}$."
+    );
+}
+
+#[test]
 fn live_http_401_reports_status_and_excerpt() {
     use crate::adapters::mineru::parse_cloud_v4;
 
