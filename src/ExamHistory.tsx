@@ -47,9 +47,9 @@ export function ExamHistory({
   if (!rows.length) {
     return (
       <div className="empty">
-        <p>Compiled exams appear here.</p>
+        <p>生成过的试卷会出现在这里。</p>
         <button className="btn-prominent" onClick={onNewExam}>
-          New Exam
+          新建试卷
         </button>
         {error && <p className="status-error">{error}</p>}
       </div>
@@ -60,14 +60,14 @@ export function ExamHistory({
     <div className={`history-layout ${inspector ? "" : "inspector-hidden"}`}>
       <div className="pane">
         {visible.length === 0 && (
-          <p className="empty">No exams match this search. Clear the search field to see every compile.</p>
+          <p className="empty">没有符合搜索的试卷。</p>
         )}
         <table className="bank-table">
           <thead>
             <tr>
-              <th>Title</th>
-              <th>Compiled</th>
-              <th>Status</th>
+              <th>标题</th>
+              <th>生成时间</th>
+              <th>状态</th>
             </tr>
           </thead>
           <tbody>
@@ -90,9 +90,9 @@ export function ExamHistory({
                 <td>
                   <span className={row.compile_status === "succeeded" ? "status-ok" : "status-error"}>
                     {row.compile_status === "succeeded"
-                      ? "Ready"
+                      ? "可导出"
                       : row.compile_status === "failed"
-                        ? "Failed"
+                        ? "排版未完成"
                         : row.status}
                   </span>
                 </td>
@@ -101,27 +101,27 @@ export function ExamHistory({
           </tbody>
         </table>
       </div>
-      <section className="studio-preview" aria-label="History preview">
+      <section className="studio-preview" aria-label="试卷预览">
         <div className="preview-toggle">
           <button className="btn" aria-selected={variant === "student"} onClick={() => setVariant("student")}>
-            Student
+            学生卷
           </button>
           <button className="btn" aria-selected={variant === "teacher"} onClick={() => setVariant("teacher")}>
-            Teacher
+            解析卷
           </button>
         </div>
-        <PdfPreview dataUrl={pdfUrl} label="History exam preview" />
+        <PdfPreview dataUrl={pdfUrl} label="试卷预览" />
       </section>
       {inspector && selected && (
-        <aside className="pane inspector-pane" aria-label="Compile inspector">
+        <aside className="pane inspector-pane" aria-label="排版详情">
           <div className="inspector-body">
-            <h2>Compile</h2>
+            <h2>排版</h2>
             <p>{selected.title}</p>
             <p className="muted">{formatWhen(selected.compiled_at)}</p>
             <p className={selected.compile_status === "succeeded" ? "status-ok" : "status-error"}>
-              {selected.compile_status === "succeeded" ? "Ready" : selected.compile_status || selected.status}
+              {selected.compile_status === "succeeded" ? "可导出" : selected.compile_status || selected.status}
             </p>
-            {selected.engine && <p className="caption">Engine: {selected.engine}</p>}
+            {selected.engine && <p className="caption"></p>}
             <button
               className="btn"
               onClick={() =>
@@ -130,7 +130,7 @@ export function ExamHistory({
                   .catch((err) => setError(String(err)))
               }
             >
-              Export PDF…
+              导出…
             </button>{" "}
             <button
               className="btn"
@@ -140,7 +140,7 @@ export function ExamHistory({
                   .catch((err) => setError(String(err)))
               }
             >
-              Open in Studio
+              在组卷中打开
             </button>
             {error && <p className="status-error">{error}</p>}
           </div>
@@ -151,7 +151,7 @@ export function ExamHistory({
 }
 
 function formatWhen(value: string | null): string {
-  if (!value) return "Not compiled";
+  if (!value) return "尚未生成";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString(undefined, {

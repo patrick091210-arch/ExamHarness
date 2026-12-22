@@ -70,9 +70,9 @@ body,
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--bg-window);
+  background: transparent;
   color: var(--label);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
   font-size: 13px;
   line-height: 16px;
 }
@@ -105,9 +105,36 @@ textarea:focus-visible,
 }
 
 .sidebar {
-  background: var(--bg-window);
+  background: color-mix(in srgb, var(--bg-window) 55%, transparent);
   border-right: 1px solid var(--separator);
   padding: 12px 8px;
+}
+
+.main-col,
+.settings-shell {
+  background: var(--bg-window);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .sidebar {
+    background: var(--bg-window);
+  }
+}
+
+.icon-btn {
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.icon-btn svg,
+.sidebar button svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
 }
 
 .sidebar button {
@@ -205,13 +232,13 @@ textarea:focus-visible,
 
 .import-layout {
   display: grid;
-  grid-template-columns: 220px 1fr 320px;
+  grid-template-columns: 280px 1fr 300px;
   min-height: 0;
   height: 100%;
 }
 
 .import-layout.inspector-hidden {
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: 280px 1fr;
 }
 
 .pane {
@@ -230,6 +257,8 @@ textarea:focus-visible,
   display: block;
   width: 100%;
   text-align: left;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   border: 0;
   background: transparent;
   padding: 8px 12px;
@@ -366,12 +395,17 @@ textarea:focus-visible,
 }
 
 .settings-toolbar button {
-  min-height: 28px;
+  min-height: 44px;
   border: 0;
   background: transparent;
   padding: 6px 10px;
   border-radius: 6px 6px 0 0;
   cursor: pointer;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
 }
 
 .settings-toolbar button[aria-current="page"] {

@@ -138,11 +138,15 @@ fn capture_count(text: &str, labels: &[&str], number_first: bool) -> Option<i64>
 }
 
 fn default_title(blueprint: &ExamBlueprint) -> String {
-    let subject = blueprint.subject_code.replace('_', " ");
+    let subject = match blueprint.subject_code.as_str() {
+        "CALC_BC" => "AP 微积分 BC",
+        "CALC_AB" => "AP 微积分 AB",
+        other => other,
+    };
     if blueprint.units.is_empty() {
-        format!("{subject} Practice Exam")
+        format!("{subject} · 练习卷")
     } else {
-        format!("{subject} Unit {} Practice Exam", blueprint.units.join(", "))
+        format!("{subject} · 第 {} 单元练习卷", blueprint.units.join("、"))
     }
 }
 

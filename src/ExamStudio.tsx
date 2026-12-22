@@ -44,10 +44,10 @@ export function ExamStudio({
 }) {
   const [request, setRequest] = useState(DEFAULT_REQUEST);
   const [subjectCode, setSubjectCode] = useState("CALC_BC");
-  const [units, setUnits] = useState("3");
+  const [units, set单元] = useState("3");
   const [mcqCount, setMcqCount] = useState(2);
   const [frqCount, setFrqCount] = useState(1);
-  const [difficulty, setDifficulty] = useState(3);
+  const [difficulty, set难度] = useState(3);
   const [minutes, setMinutes] = useState(45);
   const [figures, setFigures] = useState(true);
   const [excludeRecent, setExcludeRecent] = useState(true);
@@ -85,7 +85,7 @@ export function ExamStudio({
       try {
         let current = exam;
         if (!current) {
-          current = await newExam("Untitled Exam");
+          current = await newExam("未命名试卷");
         }
         const next = await addExamItem(current.id, pendingQuestionId);
         applyExam(next);
@@ -182,7 +182,7 @@ export function ExamStudio({
       if (outcome.student.tectonic_status !== "succeeded") {
         setError(
           outcome.student.log_text?.split("\n").find((line) => line.includes("error")) ||
-            "Tectonic could not compile this exam. The log names the first error.",
+            "试卷排版没有成功。出错的题目已标出。",
         );
       }
     } catch (err) {
@@ -254,13 +254,13 @@ export function ExamStudio({
             subjectCode={subjectCode}
             setSubjectCode={setSubjectCode}
             units={units}
-            setUnits={setUnits}
+            set单元={set单元}
             mcqCount={mcqCount}
             setMcqCount={setMcqCount}
             frqCount={frqCount}
             setFrqCount={setFrqCount}
             difficulty={difficulty}
-            setDifficulty={setDifficulty}
+            set难度={set难度}
             minutes={minutes}
             setMinutes={setMinutes}
             figures={figures}
@@ -274,15 +274,15 @@ export function ExamStudio({
           />
         </section>
         <div className="empty">
-          <p>Add questions from the bank, then compile a preview.</p>
+          <p>从题库添加题目，然后生成预览。</p>
           <button className="btn" onClick={() => void ensureBank()} disabled={!!busy}>
-            Load Mock Bank
+            载入示例题库
           </button>
           {bankNote && <p className="status-ok">{bankNote}</p>}
           {error && <p className="status-error">{error}</p>}
         </div>
         <div className="pdf-empty">
-          <p>Compile a preview to see the typeset exam page.</p>
+          <p>点“生成预览”查看排好版的试卷。</p>
         </div>
       </div>
     );
@@ -298,13 +298,13 @@ export function ExamStudio({
           subjectCode={subjectCode}
           setSubjectCode={setSubjectCode}
           units={units}
-          setUnits={setUnits}
+          set单元={set单元}
           mcqCount={mcqCount}
           setMcqCount={setMcqCount}
           frqCount={frqCount}
           setFrqCount={setFrqCount}
           difficulty={difficulty}
-          setDifficulty={setDifficulty}
+          set难度={set难度}
           minutes={minutes}
           setMinutes={setMinutes}
           figures={figures}
@@ -320,10 +320,10 @@ export function ExamStudio({
       <section className="pane studio-items" aria-label="Selected questions">
         <div className="studio-item-actions">
           <button className="btn" type="button" onClick={() => void move(-1)} disabled={!selected}>
-            Move Up
+            上移
           </button>
           <button className="btn" type="button" onClick={() => void move(1)} disabled={!selected}>
-            Move Down
+            下移
           </button>
           <button
             className="btn"
@@ -334,7 +334,7 @@ export function ExamStudio({
               void replaceExamItem(exam.id, selected.question_id, false).then(applyExam).catch((err) => setError(String(err)))
             }
           >
-            Replace Similar
+            换一道类似题
           </button>
           <button
             className="btn"
@@ -345,7 +345,7 @@ export function ExamStudio({
               void replaceExamItem(exam.id, selected.question_id, true).then(applyExam).catch((err) => setError(String(err)))
             }
           >
-            Replace Harder
+            换一道更难的
           </button>
           <button
             className="btn"
@@ -356,7 +356,7 @@ export function ExamStudio({
               void removeExamItem(exam.id, selected.question_id).then(applyExam).catch((err) => setError(String(err)))
             }
           >
-            Remove
+            移出试卷
           </button>
         </div>
         {exam.items.map((item, index) => (
@@ -375,13 +375,13 @@ export function ExamStudio({
             </div>
             {item.reason && <div className="caption">{item.reason}</div>}
             {exam.failing_question_id === item.question_id && (
-              <div className="status-error">Compile failed on this item</div>
+              <div className="status-error">这道题排版出错</div>
             )}
           </button>
         ))}
         <div className="studio-add">
           <label className="field">
-            Add from Bank
+            从题库添加…
             <select
               defaultValue=""
               onChange={(e) => {
@@ -394,7 +394,7 @@ export function ExamStudio({
                 if (!bank.length) void listApproved().then(setBank);
               }}
             >
-              <option value="">Choose an approved question</option>
+              <option value="">选择一道已入库的题</option>
               {bank.map((question) => (
                 <option key={question.id} value={question.id}>
                   {question.kind.toUpperCase()} · {question.stem_md.slice(0, 60)}
@@ -412,7 +412,7 @@ export function ExamStudio({
             aria-selected={variant === "student"}
             onClick={() => setVariant("student")}
           >
-            Student
+            学生卷
           </button>
           <button
             className="btn"
@@ -420,13 +420,13 @@ export function ExamStudio({
             aria-selected={variant === "teacher"}
             onClick={() => setVariant("teacher")}
           >
-            Teacher
+            解析卷
           </button>
           <button className="btn" type="button" onClick={() => void compilePreview()} disabled={!!busy}>
-            Compile Preview
+            生成预览
           </button>
           <button className="btn" type="button" onClick={() => void exportFiles()} disabled={!!busy}>
-            Export…
+            导出…
           </button>
         </div>
         {busy && <p className="caption studio-busy">{busy}…</p>}
@@ -437,16 +437,16 @@ export function ExamStudio({
       {inspector && (
         <aside className="pane inspector-pane" aria-label="Exam inspector">
           <div className="inspector-body">
-            <h2>Exam</h2>
+            <h2>试卷信息</h2>
             <p>{exam.title}</p>
             <p className="muted">
               {exam.subject_code || "—"} · {exam.template} · {exam.status}
             </p>
             {exam.coverage && (
               <>
-                <h3>Coverage</h3>
+                <h3>考点覆盖</h3>
                 <p className="caption">
-                  Units {exam.coverage.units.join(", ") || "—"} · {exam.coverage.mcq_count} MCQ ·{" "}
+                  单元 {exam.coverage.units.join(", ") || "—"} · {exam.coverage.mcq_count} MCQ ·{" "}
                   {exam.coverage.frq_count} FRQ · {exam.coverage.figure_count} figures
                 </p>
                 {exam.coverage.notes.map((note) => (
@@ -458,8 +458,8 @@ export function ExamStudio({
             )}
             {qa && (
               <>
-                <h3>QA</h3>
-                <p className={qa.ok ? "status-ok" : "status-error"}>{qa.ok ? "Passed" : "Needs Fix"}</p>
+                <h3>排版前检查</h3>
+                <p className={qa.ok ? "status-ok" : "status-error"}>{qa.ok ? "通过" : "需要处理"}</p>
                 {qa.issues.map((issue) => (
                   <p key={issue.message} className="status-error caption">
                     {issue.message}
@@ -469,7 +469,7 @@ export function ExamStudio({
             )}
             {compile && (
               <>
-                <h3>Compile</h3>
+                <h3>排版</h3>
                 <p
                   className={
                     (variant === "teacher" ? compile.teacher : compile.student).tectonic_status === "succeeded"
@@ -478,12 +478,12 @@ export function ExamStudio({
                   }
                 >
                   {(variant === "teacher" ? compile.teacher : compile.student).tectonic_status === "succeeded"
-                    ? "Succeeded"
-                    : "Failed"}{" "}
-                  · {compile.engine} · {variant === "teacher" ? "Teacher" : "Student"}
+                    ? "排版完成"
+                    : "排版未完成"}{" "}
+                  · {compile.engine} · {variant === "teacher" ? "解析卷" : "学生卷"}
                 </p>
                 {compile.repair_attempts > 0 && (
-                  <p className="caption">Repair attempts: {compile.repair_attempts}</p>
+                  <p className="caption">已自动修复 {compile.repair_attempts} 处排版问题</p>
                 )}
                 {(variant === "teacher" ? compile.teacher : compile.student).tectonic_status !== "succeeded" &&
                   (variant === "teacher" ? compile.teacher.log_text : compile.student.log_text) && (
@@ -509,13 +509,13 @@ function RequestForm(props: {
   subjectCode: string;
   setSubjectCode: (value: string) => void;
   units: string;
-  setUnits: (value: string) => void;
+  set单元: (value: string) => void;
   mcqCount: number;
   setMcqCount: (value: number) => void;
   frqCount: number;
   setFrqCount: (value: number) => void;
   difficulty: number;
-  setDifficulty: (value: number) => void;
+  set难度: (value: number) => void;
   minutes: number;
   setMinutes: (value: number) => void;
   figures: boolean;
@@ -535,13 +535,13 @@ function RequestForm(props: {
         props.onCompose();
       }}
     >
-      <h2>Request</h2>
+      <h2>组卷要求</h2>
       <label className="field">
-        Natural language
+        用一句话描述你想要的试卷
         <textarea value={props.request} onChange={(e) => props.setRequest(e.target.value)} />
       </label>
       <label className="field">
-        Subject
+        科目
         <select value={props.subjectCode} onChange={(e) => props.setSubjectCode(e.target.value)}>
           {props.subjects.map((subject) => (
             <option key={subject.id} value={subject.code}>
@@ -551,11 +551,11 @@ function RequestForm(props: {
         </select>
       </label>
       <label className="field">
-        Units
-        <input value={props.units} onChange={(e) => props.setUnits(e.target.value)} />
+        单元
+        <input value={props.units} onChange={(e) => props.set单元(e.target.value)} />
       </label>
       <label className="field">
-        MCQ count
+        选择题
         <input
           type="number"
           min={0}
@@ -564,7 +564,7 @@ function RequestForm(props: {
         />
       </label>
       <label className="field">
-        FRQ count
+        简答题
         <input
           type="number"
           min={0}
@@ -573,17 +573,17 @@ function RequestForm(props: {
         />
       </label>
       <label className="field">
-        Difficulty
+        难度
         <input
           type="number"
           min={1}
           max={5}
           value={props.difficulty}
-          onChange={(e) => props.setDifficulty(Number(e.target.value))}
+          onChange={(e) => props.set难度(Number(e.target.value))}
         />
       </label>
       <label className="field">
-        Time (minutes)
+        考试时长
         <input
           type="number"
           min={1}
@@ -593,7 +593,7 @@ function RequestForm(props: {
       </label>
       <label className="field checkbox-row">
         <input type="checkbox" checked={props.figures} onChange={(e) => props.setFigures(e.target.checked)} />
-        Must include figures
+        包含带图的题
       </label>
       <label className="field checkbox-row">
         <input
@@ -601,15 +601,15 @@ function RequestForm(props: {
           checked={props.excludeRecent}
           onChange={(e) => props.setExcludeRecent(e.target.checked)}
         />
-        Exclude recent items
+        不用最近两年的真题
       </label>
       <button className="btn-prominent" type="submit" disabled={!!props.busy}>
-        Compose Exam
+        生成试卷
       </button>{" "}
       <button className="btn" type="button" onClick={props.onMockBank} disabled={!!props.busy}>
-        Load Mock Bank
+        载入示例题库
       </button>
-      {props.busy === "Loading bank" && <p className="caption">Loading mock questions…</p>}
+      {props.busy === "Loading bank" && <p className="caption">正在载入示例题…</p>}
       {props.bankNote && <p className="status-ok caption">{props.bankNote}</p>}
     </form>
   );
