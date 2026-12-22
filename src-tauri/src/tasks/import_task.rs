@@ -92,7 +92,8 @@ pub fn run_import_task_with(
         }
         Err(err) => {
             if let (Ok(lib), Some(id)) = (Library::open(&root), import_id) {
-                let _ = lib.set_import_status(id, "failed", Some(&err.to_string()), true);
+                let friendly = crate::tasks::errors::classify(&err, service_hint).friendly_message;
+                let _ = lib.set_import_status(id, "failed", Some(&friendly), true);
             }
             ctx.fail(&err, service_hint);
         }
@@ -334,7 +335,7 @@ fn emit_parse_tick(ctx: &mut TaskContext, tick: &crate::adapters::ParseTick, ela
     if tick.state == "timeout" {
         ctx.pause_for_action(
             &AppError::msg("MinerU is still running. Try again, or use a local endpoint."),
-            None,
+            Some("mineru"),
         );
         return;
     }

@@ -199,11 +199,11 @@ pub fn mock_select(
         .collect();
     let mut notes = Vec::new();
     if blueprint.must_include_figures {
-        notes.push("At least one selected item keeps its figure.".into());
+        notes.push("至少保留了一道带图的题。".into());
     }
     if blueprint.exclude_recent {
         notes.push(format!(
-            "Items from {} or later were excluded.",
+            "已排除 {} 年及以后的题目。",
             blueprint.recent_year_cutoff
         ));
     }
@@ -283,20 +283,24 @@ fn score_candidate(blueprint: &ExamBlueprint, card: &CandidateCard) -> f32 {
 
 fn reason_for(blueprint: &ExamBlueprint, card: &CandidateCard) -> String {
     let mut parts = Vec::new();
-    parts.push(format!("{} item", card.kind.to_uppercase()));
+    parts.push(if card.kind == "frq" {
+        "简答题".into()
+    } else {
+        "选择题".into()
+    });
     if let Some(unit) = &card.unit {
         if blueprint.units.is_empty() || blueprint.units.iter().any(|u| u == unit) {
-            parts.push(format!("covers unit {unit}"));
+            parts.push(format!("覆盖第 {unit} 单元"));
         }
     }
     if let Some(diff) = card.difficulty {
-        parts.push(format!("difficulty {diff}"));
+        parts.push(format!("难度 {diff}"));
     }
     if card.has_figure {
-        parts.push("includes a figure".into());
+        parts.push("带图".into());
     }
     if card.stimulus_group_id.is_some() {
-        parts.push("kept with its stimulus group".into());
+        parts.push("与共享材料一起保留".into());
     }
     parts.join("; ")
 }

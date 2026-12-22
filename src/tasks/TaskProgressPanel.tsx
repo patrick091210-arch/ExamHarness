@@ -130,7 +130,20 @@ export function TaskProgressPanel({
         {latest.recoverableError?.friendlyMessage ?? latest.liveMessage}
       </p>
 
-      {activity.length > 0 && latest.status !== "completed" && (
+      {latest.summary && (
+        <div className="task-summary">
+          <p>{latest.summary.headline}</p>
+          <ul>
+            {latest.summary.stats.map((stat) => (
+              <li key={`${stat.label}-${stat.value}`} className={stat.tone ? `status-${stat.tone === "ok" ? "ok" : stat.tone === "error" ? "error" : "review"}` : undefined}>
+                {stat.label} {stat.value}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {activity.length > 0 && (
         <ul className="task-activity" aria-label="最近动态">
           {activity
             .slice(-5)
@@ -139,19 +152,6 @@ export function TaskProgressPanel({
               <li key={line}>{line}</li>
             ))}
         </ul>
-      )}
-
-      {latest.summary && (
-        <div className="task-summary">
-          <p>{latest.summary.headline}</p>
-          <ul>
-            {latest.summary.stats.map((stat) => (
-              <li key={stat.label} className={stat.tone ? `status-${stat.tone === "ok" ? "ok" : stat.tone === "error" ? "error" : "review"}` : undefined}>
-                {stat.label} {stat.value}
-              </li>
-            ))}
-          </ul>
-        </div>
       )}
 
       <details className="task-details" open={details} onToggle={(e) => setDetails((e.target as HTMLDetailsElement).open)}>

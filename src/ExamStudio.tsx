@@ -21,7 +21,8 @@ import {
 import { KatexPreview } from "./KatexPreview";
 import { PdfPreview } from "./PdfPreview";
 import type { CompileOutcome, ExamRecord, QaReport, QuestionRecord, Subject } from "./types";
-import { statusLabel, subjectLabel } from "./copy/zh-Hans";
+import { engineLabel, inspectorNote, statusLabel, subjectLabel } from "./copy/zh-Hans";
+import { RepairChangeSheet, type RepairChange } from "./RepairChangeSheet";
 
 function templateLabel(template: string): string {
   if (template === "ap_mcq") return "选择题卷";
@@ -99,6 +100,7 @@ export function ExamStudio({
   const [error, setError] = useState<string | null>(null);
   const [exportNote, setExportNote] = useState<string | null>(null);
   const [bankNote, setBankNote] = useState<string | null>(null);
+  const [repairChange, setRepairChange] = useState<RepairChange | null>(null);
 
   const selected = useMemo(
     () => exam?.items.find((item) => item.question_id === selectedId) ?? exam?.items[0] ?? null,
@@ -188,7 +190,7 @@ export function ExamStudio({
   }
 
   async function compose() {
-    setBusy("Composing");
+    setBusy("正在组卷");
     setError(null);
     setExportNote(null);
     try {
@@ -249,7 +251,7 @@ export function ExamStudio({
 
   async function exportFiles() {
     if (!exam) return;
-    setBusy("Exporting");
+    setBusy("正在导出");
     setError(null);
     try {
       const { open, save } = await import("@tauri-apps/plugin-dialog");
@@ -474,7 +476,7 @@ export function ExamStudio({
             <div>
               <KatexPreview markdown={item.question.stem_md} images={item.question.images} />
             </div>
-            {item.reason && <div className="caption">{item.reason}</div>}
+            {item.reason && <div className="caption">{inspectorNote(item.reason)}</div>}
             {exam.failing_question_id === item.question_id && (
               <div className="status-error">这道题排版出错</div>
             )}
@@ -555,7 +557,7 @@ export function ExamStudio({
                 </p>
                 {exam.coverage.notes.map((note) => (
                   <p key={note} className="caption">
-                    {note}
+                    {inspectorNote(note)}
                   </p>
                 ))}
               </>
@@ -584,7 +586,7 @@ export function ExamStudio({
                   {(variant === "teacher" ? compile.teacher : compile.student).tectonic_status === "succeeded"
                     ? "排版完成"
                     : "排版未完成"}{" "}
-                  · {compile.engine} · {variant === "teacher" ? "解析卷" : "学生卷"}
+                  · {engineLabel(compile.engine)} · {variant === "teacher" ? "解析卷" : "学生卷"}
                 </p>
                 {compile.repair_attempts > 0 && (
                   <p className="caption">
@@ -598,7 +600,11 @@ export function ExamStudio({
                         onClick={() => {
                           const note = compile.repaired_notes?.[0];
                           if (!note) return;
-                          window.alert(`改前：${note.before}\n改后：${note.after}`);
+                          setRepairChange({
+                            questionNumber: note.question_number,
+                            before: note.before,
+                            after: note.after,
+                          });
                         }}
                       >
                         查看改动
@@ -619,6 +625,7 @@ export function ExamStudio({
           </div>
         </aside>
       )}
+      {repairChange && <RepairChangeSheet change={repairChange} onClose={() => setRepairChange(null)} />}
     </div>
   );
 }
@@ -701,7 +708,7 @@ function RequestForm(props: {
         <select value={props.subjectCode} onChange={(e) => props.setSubjectCode(e.target.value)}>
           {props.subjects.map((subject) => (
             <option key={subject.id} value={subject.code}>
-              {subject.name}
+              {subjectLabel(subject.code, subject.name)}
             </option>
           ))}
         </select>

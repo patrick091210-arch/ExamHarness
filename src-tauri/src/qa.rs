@@ -27,7 +27,7 @@ pub fn run_qa(lib: &Library, exam: &ExamRecord) -> AppResult<QaReport> {
 
 fn latex_syntax(source: &str, issues: &mut Vec<QaIssue>) {
     if source.matches('$').count() % 2 == 1 {
-        issues.push(issue("latex-syntax", "Unbalanced $ math delimiters in the exam source.", None));
+        issues.push(issue("latex-syntax", "试卷源码里的公式符号 $ 没有成对出现。", None));
     }
     let mut depth = 0i32;
     for ch in source.chars() {
@@ -36,18 +36,18 @@ fn latex_syntax(source: &str, issues: &mut Vec<QaIssue>) {
         } else if ch == '}' {
             depth -= 1;
             if depth < 0 {
-                issues.push(issue("latex-syntax", "Unbalanced closing brace in the exam source.", None));
+                issues.push(issue("latex-syntax", "试卷源码里有多余的右花括号。", None));
                 break;
             }
         }
     }
     if depth != 0 {
-        issues.push(issue("latex-syntax", "Unbalanced braces in the exam source.", None));
+        issues.push(issue("latex-syntax", "试卷源码里的花括号没有成对出现。", None));
     }
     if source.matches("\\begin{").count() != source.matches("\\end{").count() {
         issues.push(issue(
             "latex-syntax",
-            "A LaTeX environment is missing \\begin or \\end.",
+            "试卷源码里有未配对的 begin 或 end。",
             None,
         ));
     }
@@ -68,21 +68,21 @@ fn check_images(
         if !opts.contains("keepaspectratio") {
             issues.push(issue(
                 "keepaspectratio",
-                &format!("Figure {path} is missing keepaspectratio."),
+                &format!("配图 {path} 没有保持比例。"),
                 None,
             ));
         }
         if !opts.contains("width=") {
             issues.push(issue(
                 "max-width",
-                &format!("Figure {path} has no max width."),
+                &format!("配图 {path} 没有限制宽度。"),
                 None,
             ));
         } else if let Some(width) = width_fraction(opts) {
             if width > 1.0 {
                 issues.push(issue(
                     "overflow",
-                    &format!("Figure {path} is wider than the text block."),
+                    &format!("配图 {path} 比正文区域更宽。"),
                     None,
                 ));
             }
@@ -90,7 +90,7 @@ fn check_images(
         if !work_dir.join(path).exists() {
             issues.push(issue(
                 "image-existence",
-                &format!("Figure file {path} is missing from the compile folder."),
+                &format!("排版文件夹里找不到配图 {path}。"),
                 None,
             ));
         }
@@ -98,7 +98,7 @@ fn check_images(
     if source.contains("\\includegraphics") && !source.contains("\\begin{samepage}") {
         issues.push(issue(
             "split-figure",
-            "A figure is not wrapped so it stays on one page.",
+            "有配图没有包在同一页里，可能会被拆开。",
             None,
         ));
     }
@@ -107,7 +107,7 @@ fn check_images(
             if image.missing || !lib.root.join(&image.rel_path).exists() {
                 issues.push(issue(
                     "image-existence",
-                    &format!("Question {} is missing figure {}.", item.question_id, image.rel_path),
+                    &format!("第 {} 题缺少配图 {}。", item.question_id, image.rel_path),
                     Some(item.question_id),
                 ));
             } else {
@@ -117,7 +117,7 @@ fn check_images(
                 if !copied.exists() {
                     issues.push(issue(
                         "image-existence",
-                        &format!("Question {} figure was not copied for compile.", item.question_id),
+                        &format!("第 {} 题的配图没有复制到排版文件夹。", item.question_id),
                         Some(item.question_id),
                     ));
                 }
@@ -136,17 +136,17 @@ fn width_fraction(opts: &str) -> Option<f64> {
 
 fn check_counts(exam: &ExamRecord, issues: &mut Vec<QaIssue>) {
     if exam.items.is_empty() {
-        issues.push(issue("question-count", "The exam has no questions.", None));
+        issues.push(issue("question-count", "这份试卷还没有题目。", None));
         return;
     }
     if let Some(blueprint) = &exam.blueprint {
         let mcq = exam.items.iter().filter(|i| i.question.kind == "mcq").count() as i64;
         let frq = exam.items.iter().filter(|i| i.question.kind == "frq").count() as i64;
         if mcq == 0 && blueprint.mcq_count > 0 {
-            issues.push(issue("question-count", "The exam is missing multiple-choice items.", None));
+            issues.push(issue("question-count", "这份试卷缺少选择题。", None));
         }
         if frq == 0 && blueprint.frq_count > 0 {
-            issues.push(issue("question-count", "The exam is missing free-response items.", None));
+            issues.push(issue("question-count", "这份试卷缺少简答题。", None));
         }
     }
 }
@@ -158,7 +158,7 @@ fn check_numbering(source: &str, exam: &ExamRecord, issues: &mut Vec<QaIssue>) {
         if !source.contains(&marker) {
             issues.push(issue(
                 "numbering",
-                &format!("Multiple-choice numbering is missing question {n}."),
+                &format!("选择题编号缺少第 {n} 题。"),
                 None,
             ));
             continue;
@@ -167,7 +167,7 @@ fn check_numbering(source: &str, exam: &ExamRecord, issues: &mut Vec<QaIssue>) {
         if !source.contains(&separated) {
             issues.push(issue(
                 "numbering",
-                &format!("Question {n} is not a separate numbered item."),
+                &format!("第 {n} 题没有单独成题。"),
                 None,
             ));
         }
@@ -177,7 +177,7 @@ fn check_numbering(source: &str, exam: &ExamRecord, issues: &mut Vec<QaIssue>) {
     {
         issues.push(issue(
             "numbering",
-            "The stimulus is not separated from the first question.",
+            "共享材料没有和第一题分开。",
             None,
         ));
     }
@@ -231,7 +231,7 @@ fn check_answers(exam: &ExamRecord, issues: &mut Vec<QaIssue>) {
         issues.push(issue(
             "answer-count",
             &format!(
-                "Answer count {answered} does not match question count {}.",
+                "已填写答案 {answered} 道，题目共 {} 道。",
                 exam.items.len()
             ),
             None,

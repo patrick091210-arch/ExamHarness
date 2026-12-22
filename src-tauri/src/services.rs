@@ -94,10 +94,16 @@ fn probe(service: &str, url: &str, key: Option<&str>, label: &str) -> ServiceLig
         ),
         Err(err) => {
             let text = err.to_string().to_lowercase();
-            let message = if text.contains("127.0.0.1:1234") || url.contains(":1234") {
+            let local = url.contains("127.0.0.1") || url.contains("localhost");
+            let message = if text.contains("127.0.0.1:1234")
+                || url.contains(":1234")
+                || (service == "llm" && local)
+            {
                 "LM Studio 没有运行。打开 LM Studio 并加载模型后再试。".to_string()
             } else if text.contains("127.0.0.1:11434") || url.contains(":11434") {
                 "Ollama 没有运行。打开 Ollama 应用后再试。".to_string()
+            } else if service == "mineru" && local {
+                "文档识别服务没有运行。请确认识别服务已启动、地址正确。".to_string()
             } else {
                 format!("连不上{label}。请确认服务已启动。")
             };

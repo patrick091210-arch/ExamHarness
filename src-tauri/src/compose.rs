@@ -189,7 +189,7 @@ pub fn compose_exam(
     let mut notes = selection.coverage_notes;
     if ignored > 0 {
         notes.push(format!(
-            "Ignored {ignored} selected item(s) that were not approved candidates for this blueprint."
+            "有 {ignored} 道入选题目不符合这次组卷要求，已跳过。"
         ));
     }
     chosen = enforce_stimulus_integrity(lib, chosen)?;

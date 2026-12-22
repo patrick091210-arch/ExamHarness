@@ -166,22 +166,31 @@ pub fn classify(err: &AppError, service_hint: Option<&str>) -> RecoverableError 
 }
 
 fn local_service(lower: &str, hint: Option<&str>) -> (&'static str, &'static str) {
-    if lower.contains(":1234")
+    if hint == Some("lmstudio")
+        || lower.contains(":1234")
         || lower.contains("chat/completions")
         || lower.contains("/v1/models")
         || lower.contains("/v1/embeddings")
-        || hint == Some("lmstudio")
+        || lower.contains("lm studio")
     {
         ("LM Studio ", "打开 LM Studio 并加载模型后再试。")
-    } else if lower.contains(":11434") || hint == Some("ollama") {
+    } else if lower.contains(":11434") || hint == Some("ollama") || lower.contains("ollama") {
         ("Ollama ", "打开 Ollama 应用后再试。")
+    } else if hint == Some("embedding")
+        || lower.contains("embedding")
+        || lower.contains("embeddings")
+    {
+        ("智能搜题服务", "请确认智能搜题服务已启动、地址正确。")
     } else if hint == Some("mineru")
         || lower.contains("file-urls")
         || lower.contains("extract-results")
         || lower.contains("mineru")
+        || lower.contains("/api/v4/")
     {
         ("文档识别服务", "请确认识别服务已启动、地址正确。")
+    } else if lower.contains("127.0.0.1") || lower.contains("localhost") {
+        ("本机服务", "请确认本机服务已启动、地址正确。")
     } else {
-        ("服务 ", "请确认服务已启动、地址正确。")
+        ("联网服务", "请确认服务已启动、地址正确。")
     }
 }

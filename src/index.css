@@ -750,11 +750,38 @@ fieldset.field input[type="radio"] {
   color: var(--label-2);
   font-size: 11px;
 }
+.task-summary {
+  margin-top: 12px;
+}
+.task-summary p {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
 .task-summary ul {
   display: flex;
-  gap: 12px;
+  flex-direction: column;
+  gap: 4px;
   list-style: none;
   padding: 0;
+  margin: 0;
+}
+.task-summary li {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.repair-sheet {
+  max-width: 560px;
+}
+.repair-compare {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+}
+.repair-compare section {
+  padding: 12px;
+  border: 1px solid var(--separator);
+  border-radius: 8px;
+  background: var(--bg-window);
 }
 .task-details { margin-top: 12px; }
 .task-details pre {
@@ -787,6 +814,7 @@ fieldset.field input[type="radio"] {
 }
 .task-capsule-retrying { color: var(--status-review); }
 .task-capsule-failed { color: var(--status-error); }
+.task-capsule-cancelled { color: var(--text-secondary); }
 .task-capsule-done { color: var(--status-ok); }
 .task-gallery {
   height: 100%;

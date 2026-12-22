@@ -9,7 +9,7 @@ import {
   previewDeleteQuestion,
   saveQuestion,
 } from "./api";
-import { copy, glossary, kindLabel, statusLabel, subjectLabel } from "./copy/zh-Hans";
+import { copy, friendlyImportError, glossary, kindLabel, statusLabel, subjectLabel } from "./copy/zh-Hans";
 import { KatexPreview } from "./KatexPreview";
 import { PdfPreview } from "./PdfPreview";
 import type { ImportQueue, QuestionEdit, ReviewItem, Subject } from "./types";
@@ -124,7 +124,9 @@ export function ImportReview({
             <div className="queue-row muted">
               {group.import.source_name}{" "}
               <span>{statusLabel(group.import.status)}</span>
-              {group.import.error_text && <div className="status-error caption">{group.import.error_text}</div>}
+              {group.import.error_text && (
+                <div className="status-error caption">{friendlyImportError(group.import.error_text)}</div>
+              )}
             </div>
             <button
               className="btn"
@@ -269,7 +271,7 @@ function QuestionCard({
         </div>
       )}
       <KatexPreview markdown={draft.stem_md} images={item.question.images} />
-      {draft.choices.map((choice) => (
+      {draft.choices.map((choice, index) => (
         <label key={choice.key} className="choice-line">
           <input
             type="radio"
@@ -283,6 +285,15 @@ function QuestionCard({
           />
           <strong>{choice.key}.</strong>
           <KatexPreview markdown={choice.text_md} images={item.question.images} />
+          <input
+            aria-label={`选项 ${choice.key}`}
+            value={choice.text_md}
+            onChange={(e) => {
+              const choices = draft.choices.slice();
+              choices[index] = { ...choice, text_md: e.target.value };
+              setDraft({ ...draft, choices });
+            }}
+          />
         </label>
       ))}
       {item.question.images.some((image) => image.missing) && (

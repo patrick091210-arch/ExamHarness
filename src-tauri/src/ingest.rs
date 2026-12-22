@@ -103,7 +103,12 @@ where
     if let Err(err) = &result {
         let _ = ctx
             .lib
-            .set_import_status(import_id, "failed", Some(&err.to_string()), true);
+            .set_import_status(
+                import_id,
+                "failed",
+                Some(&crate::tasks::errors::classify(err, None).friendly_message),
+                true,
+            );
     }
     result
 }

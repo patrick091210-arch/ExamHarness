@@ -109,6 +109,19 @@ mod tests {
         );
         let rec = errors::classify(&chat, None);
         assert!(rec.friendly_message.contains("LM Studio"));
+        let proxied = AppError::msg(
+            "error sending request for url (http://127.0.0.1:18706/v1/chat/completions)",
+        );
+        let rec = errors::classify(&proxied, None);
+        assert!(rec.friendly_message.contains("LM Studio"), "{}", rec.friendly_message);
+        assert!(!rec.friendly_message.starts_with("服务 "));
+        let unnamed = AppError::msg("error sending request for url (http://127.0.0.1:9/)");
+        let rec = errors::classify(&unnamed, None);
+        assert!(
+            rec.friendly_message.contains("本机服务") || rec.friendly_message.contains("文档识别") || rec.friendly_message.contains("LM Studio"),
+            "{}",
+            rec.friendly_message
+        );
     }
 
     #[test]
@@ -202,7 +215,7 @@ mod tests {
         let lib = crate::db::Library::open(dir.path()).unwrap();
         crate::onboarding::init_default_library(&lib).unwrap();
         lib.put_setting("adapter_mode", "live").unwrap();
-        lib.put_setting("llm_endpoint", "http://127.0.0.1:1234").unwrap();
+        lib.put_setting("llm_endpoint", "http://127.0.0.1:1").unwrap();
         lib.put_setting("mineru_endpoint", "http://127.0.0.1:9").unwrap();
         lib.put_setting("embedding_endpoint", "http://127.0.0.1:9").unwrap();
         let secrets = crate::keychain::MemoryKeychain::default();

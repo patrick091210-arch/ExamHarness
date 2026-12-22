@@ -40,6 +40,7 @@ import type {
   Workspace,
 } from "./types";
 import { copy, glossary } from "./copy/zh-Hans";
+import { RepairChangeSheet, type RepairChange } from "./RepairChangeSheet";
 
 const WORKSPACES: { id: Workspace; label: string; icon: string }[] = [
   { id: "import", label: glossary.importReview, icon: "tray" },
@@ -98,12 +99,15 @@ function PrimaryWindow() {
   const [exportNonce, setExportNonce] = useState(0);
   const { tasks, cancel } = useTasks();
   const [panelOpen, setPanelOpen] = useState(false);
+  const [repairChange, setRepairChange] = useState<RepairChange | null>(null);
   useEffect(() => {
     const open = () => setPanelOpen(true);
     window.addEventListener("apforge-task-open", open);
     return () => window.removeEventListener("apforge-task-open", open);
   }, []);
   const undoRef = useRef<import("./api").DeleteUndo | null>(null);
+  const onboardingCompleteRef = useRef(false);
+  onboardingCompleteRef.current = Boolean(onboarding?.complete);
   useEffect(() => {
     const onUndo = (event: Event) => {
       undoRef.current = (event as CustomEvent).detail;
@@ -157,7 +161,9 @@ function PrimaryWindow() {
     newest(
       taskViews.filter(
         (view) =>
-          (view.latest.status === "failed" || view.latest.status === "completed") &&
+          (view.latest.status === "failed" ||
+            view.latest.status === "completed" ||
+            view.latest.status === "cancelled") &&
           !dismissedTasks.includes(view.latest.taskId),
       ),
     );
@@ -259,7 +265,7 @@ function PrimaryWindow() {
           if (event.payload.type === "drop") {
             setDragging(false);
             const path = event.payload.paths[0];
-            if (path) void beginImport(path);
+            if (path && onboardingCompleteRef.current) void beginImport(path);
           }
         }).then((fn) => {
           stopDrop = fn;
@@ -278,6 +284,7 @@ function PrimaryWindow() {
   const [duplicate, setDuplicate] = useState<{ path: string; importId: number } | null>(null);
 
   async function beginImport(path?: string, force = false) {
+    if (onboarding && !onboarding.complete) return;
     setError(null);
     const chosen = path ?? (await pickImportFile());
     if (!chosen) return;
@@ -289,10 +296,10 @@ function PrimaryWindow() {
       await refresh();
       setWorkspace("import");
     } catch (err) {
-      const text = String(err);
+      const text = String(err).replace(/^Error:\s*/, "");
       const match = text.match(/duplicate import (\d+)/);
       if (match) setDuplicate({ path: chosen, importId: Number(match[1]) });
-      else setError(text);
+      else if (!text.includes("已取消")) setError(text);
       await refresh().catch(() => undefined);
     } finally {
       setBusy(false);
@@ -373,7 +380,16 @@ function PrimaryWindow() {
               <span style={{ width: `${(progress.current / progress.total) * 100}%` }} />
             </div>
           )}
-          <TaskCapsule views={taskViews} onOpen={() => setPanelOpen(true)} />
+          <TaskCapsule
+            views={taskViews}
+            onOpen={() => {
+              const latest = newest(taskViews);
+              if (latest) {
+                setDismissedTasks((ids) => ids.filter((id) => id !== latest.latest.taskId));
+              }
+              setPanelOpen(true);
+            }}
+          />
           {workspace !== "bank" && (
           <input
             ref={searchRef}
@@ -506,10 +522,11 @@ function PrimaryWindow() {
                   return;
                 }
                 if (action.id === "view_change") {
-                  const before = String(action.payload?.before ?? "");
-                  const after = String(action.payload?.after ?? "");
-                  const n = action.payload?.questionNumber;
-                  window.alert(`第 ${n ?? "?"} 题\n改前：${before}\n改后：${after}`);
+                  setRepairChange({
+                    questionNumber: (action.payload?.questionNumber as number | null) ?? null,
+                    before: String(action.payload?.before ?? ""),
+                    after: String(action.payload?.after ?? ""),
+                  });
                   return;
                 }
                 setPanelOpen(false);
@@ -630,6 +647,7 @@ function PrimaryWindow() {
           </div>
         </div>
       )}
+      {repairChange && <RepairChangeSheet change={repairChange} onClose={() => setRepairChange(null)} />}
       {helpOpen && (
         <div className="wizard-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-title">
           <div className="wizard">

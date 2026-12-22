@@ -222,13 +222,7 @@ fn repair_stats(outcome: &crate::models::CompileOutcome, repairs: &[String]) -> 
             tone: Some("review".into()),
         });
     }
-    for note in repairs {
-        stats.push(TaskStat {
-            label: "过程".into(),
-            value: note.clone(),
-            tone: Some("review".into()),
-        });
-    }
+    let _ = repairs;
     stats
 }
 
