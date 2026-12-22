@@ -1552,3 +1552,29 @@ fieldset.field input[type="radio"] {
 .pdf-busy-label {
   margin-left: auto;
 }
+
+/* Rendered Markdown/HTML data tables in KatexPreview */
+.md-table-wrap {
+  margin: 10px 0;
+  overflow-x: auto;
+}
+
+.md-table {
+  border-collapse: collapse;
+  margin: 0 auto;
+  min-width: 240px;
+  font-size: 13px;
+}
+
+.md-table th,
+.md-table td {
+  border: 1px solid var(--separator);
+  padding: 6px 12px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.md-table th {
+  background: var(--bg-window);
+  font-weight: 600;
+}
