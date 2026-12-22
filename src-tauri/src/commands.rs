@@ -639,6 +639,76 @@ pub async fn check_services(app: AppHandle) -> Result<Vec<crate::services::Servi
 }
 
 #[tauri::command]
+pub async fn fetch_remote_models(
+    app: AppHandle,
+    endpoint: String,
+    secret_name: Option<String>,
+    api_key: Option<String>,
+) -> Result<Vec<crate::services::RemoteModelInfo>, String> {
+    spawn_cmd(app, move |state| {
+        let resolved_key = if let Some(explicit) = api_key.filter(|k| !k.trim().is_empty()) {
+            Some(explicit)
+        } else if let Some(name) = secret_name.as_deref() {
+            let account = match name {
+                "mineru_api" => Some(mineru_account()),
+                "llm_api" => Some(llm_account()),
+                "embedding_api" => Some(embedding_account()),
+                _ => None,
+            };
+            account
+                .and_then(|acc| state.secrets.get_secret(acc).ok().flatten())
+        } else {
+            None
+        };
+        crate::services::fetch_remote_models(&endpoint, resolved_key.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn test_service_connection(
+    app: AppHandle,
+    request: crate::services::ServiceTestRequest,
+) -> Result<crate::services::ServiceTestResult, String> {
+    spawn_cmd(app, move |state| {
+        let resolved_key = if let Some(explicit) = request
+            .api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+        {
+            Some(explicit.to_string())
+        } else {
+            let account = match request.service.as_str() {
+                "mineru" => Some(mineru_account()),
+                "llm" => Some(llm_account()),
+                "embedding" => Some(embedding_account()),
+                _ => None,
+            };
+            account.and_then(|acc| state.secrets.get_secret(acc).ok().flatten())
+        };
+        Ok(crate::services::test_single_service(
+            &request,
+            resolved_key.as_deref(),
+        ))
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn start_reindex(app: AppHandle) -> crate::tasks::TaskHandle {
+    spawn_task(
+        &app,
+        "idx",
+        crate::tasks::TaskType::IndexEmbed,
+        move |root, secrets, registry, id| {
+            crate::tasks::reindex_task::run_reindex_task(root, secrets, registry, id);
+        },
+    )
+}
+
+#[tauri::command]
 pub fn list_tasks(app: AppHandle) -> Vec<crate::tasks::TaskSnapshot> {
     app.state::<AppState>().tasks.list()
 }

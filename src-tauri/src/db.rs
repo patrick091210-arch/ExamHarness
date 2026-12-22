@@ -634,6 +634,28 @@ impl Library {
         Ok(self.conn.last_insert_rowid())
     }
 
+    pub fn update_embedding_model_dimensions(&self, name: &str, dimensions: usize) -> AppResult<i64> {
+        let provider = crate::adapters::embed::provider_for(name);
+        let id = self.upsert_embedding_model(name, dimensions as i64, provider)?;
+        self.conn.execute(
+            "UPDATE embedding_models SET dimensions = ?1 WHERE id = ?2",
+            params![dimensions as i64, id],
+        )?;
+        Ok(id)
+    }
+
+    pub fn stored_dimensions_for_model(&self, name: &str) -> AppResult<Option<usize>> {
+        let dims: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT dimensions FROM embedding_models WHERE name = ?1 ORDER BY id LIMIT 1",
+                params![name],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(dims.and_then(|d| usize::try_from(d).ok()).filter(|d| *d > 0))
+    }
+
     pub fn embedding_model_id_for(&self, name: &str) -> AppResult<i64> {
         self.find_embedding_model_id(name)?
             .ok_or_else(|| AppError::msg(format!("Unknown embedding model {name}.")))
@@ -678,7 +700,9 @@ impl Library {
 
     pub fn ensure_embedding_space_from_settings(&self) -> AppResult<()> {
         let name = crate::embed::active_model_name(self)?;
-        let dims = crate::adapters::embed::dimensions_for(&name);
+        let dims = self
+            .stored_dimensions_for_model(&name)?
+            .unwrap_or_else(|| crate::adapters::embed::dimensions_for(&name));
         self.ensure_embedding_space(dims, &name)
     }
 

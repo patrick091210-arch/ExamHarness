@@ -105,6 +105,33 @@ export type AppSettings = {
   tectonic_timeout_sec: number;
   default_template: string;
   onboarding_complete: boolean;
+  auto_compile_preview?: boolean;
+  default_export_dir?: string | null;
+  embedding_dimensions?: number | null;
+};
+
+export type RemoteModelInfo = {
+  id: string;
+  isEmbedding: boolean;
+};
+
+export type ServiceTestRequest = {
+  service: "mineru" | "llm" | "embedding" | "typeset";
+  endpoint: string;
+  model?: string | null;
+  mineruMode?: string | null;
+  apiKey?: string | null;
+};
+
+export type ServiceTestResult = {
+  service: string;
+  light: "green" | "yellow" | "red";
+  friendlyMessage: string;
+  detail: string | null;
+  latencyMs: number;
+  detectedModels: RemoteModelInfo[];
+  detectedDimensions: number | null;
+  suggestedAction: string;
 };
 
 export type OnboardingState = {

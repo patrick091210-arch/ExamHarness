@@ -77,9 +77,10 @@ pub fn build_embedder(lib: &Library, secrets: &dyn SecretStore) -> AppResult<Box
         .get_setting("adapter_mode")?
         .unwrap_or_else(|| "mock".into());
     let model = active_model_name(lib)?;
-    let dims = dimensions_for(&model);
     if mode == "mock" || model == "mock-embed" {
-        return Ok(Box::new(MockEmbedder { dimensions: dims }));
+        return Ok(Box::new(MockEmbedder {
+            dimensions: dimensions_for("mock-embed"),
+        }));
     }
     let endpoint = lib
         .get_setting("embedding_endpoint")?
@@ -87,16 +88,28 @@ pub fn build_embedder(lib: &Library, secrets: &dyn SecretStore) -> AppResult<Box
     let api_key = secrets
         .get_secret(embedding_account())?
         .unwrap_or_default();
+    // Pass dimensions = 0 for custom/unknown models so any output size is
+    // accepted and auto-synced into `embedding_models` and `question_embeddings`.
+    let expected_dims = if crate::adapters::embed::has_known_dimensions(&model) {
+        dimensions_for(&model)
+    } else {
+        0
+    };
     Ok(Box::new(LiveEmbedder {
-        endpoint,
+        endpoint: endpoint.clone(),
         model: model.clone(),
         api_key,
-        dimensions: dims,
-        requires_key: requires_key(&model, &lib.get_setting("embedding_endpoint")?.unwrap_or_else(|| default_endpoint_for(&model).into())),
+        dimensions: expected_dims,
+        requires_key: requires_key(&model, &endpoint),
     }))
 }
 
 pub fn active_model_name(lib: &Library) -> AppResult<String> {
+    if let Some(name) = lib.get_setting("embedding_model")? {
+        if !name.trim().is_empty() {
+            return Ok(name);
+        }
+    }
     if let Some(id) = lib.get_setting("embedding_model_id")? {
         if let Ok(parsed) = id.parse::<i64>() {
             if let Some(name) = lib.embedding_model_name(parsed)? {
@@ -104,9 +117,14 @@ pub fn active_model_name(lib: &Library) -> AppResult<String> {
             }
         }
     }
-    Ok(lib
-        .get_setting("embedding_model")?
-        .unwrap_or_else(|| "mock-embed".into()))
+    Ok("mock-embed".into())
+}
+
+fn sync_detected_dimensions(lib: &Library, model_name: &str, actual_dims: usize) -> AppResult<i64> {
+    let model_id = lib.update_embedding_model_dimensions(model_name, actual_dims)?;
+    lib.put_setting("embedding_model_id", &model_id.to_string())?;
+    lib.ensure_embedding_space(actual_dims, model_name)?;
+    Ok(model_id)
 }
 
 pub fn embed_question(
@@ -126,8 +144,19 @@ pub fn embed_question_any_status(
 ) -> AppResult<()> {
     let question = lib.load_question(question_id)?;
     let embedder = build_embedder(lib, secrets)?;
-    lib.ensure_embedding_space(embedder.dimensions(), embedder.model_name())?;
-    let model_id = lib.embedding_model_id_for(embedder.model_name())?;
+    let model_name = embedder.model_name().to_string();
+    let initial_dims = if embedder.dimensions() > 0 {
+        embedder.dimensions()
+    } else {
+        lib.stored_dimensions_for_model(&model_name)?
+            .unwrap_or_else(|| dimensions_for(&model_name))
+    };
+    let model_id = lib.upsert_embedding_model(
+        &model_name,
+        initial_dims as i64,
+        provider_for(&model_name),
+    )?;
+    lib.ensure_embedding_space(initial_dims, &model_name)?;
     let text = embedding_text(lib, &question)?;
     let hash = content_hash(&text);
     if lib.embedding_is_current(question_id, model_id, &hash)? {
@@ -137,6 +166,7 @@ pub fn embed_question_any_status(
     let vector = vectors
         .pop()
         .ok_or_else(|| AppError::msg("The embedding adapter returned no vectors."))?;
+    let model_id = sync_detected_dimensions(lib, &model_name, vector.len())?;
     lib.store_embedding(question_id, model_id, &hash, &vector)?;
     Ok(())
 }
@@ -156,8 +186,19 @@ pub fn embed_questions(
         return Ok(());
     }
     let embedder = build_embedder(lib, secrets)?;
-    lib.ensure_embedding_space(embedder.dimensions(), embedder.model_name())?;
-    let model_id = lib.embedding_model_id_for(embedder.model_name())?;
+    let model_name = embedder.model_name().to_string();
+    let initial_dims = if embedder.dimensions() > 0 {
+        embedder.dimensions()
+    } else {
+        lib.stored_dimensions_for_model(&model_name)?
+            .unwrap_or_else(|| dimensions_for(&model_name))
+    };
+    let mut model_id = lib.upsert_embedding_model(
+        &model_name,
+        initial_dims as i64,
+        provider_for(&model_name),
+    )?;
+    lib.ensure_embedding_space(initial_dims, &model_name)?;
     let mut pending: Vec<(i64, String, String)> = Vec::new();
     for id in ids {
         let question = lib.load_question(*id)?;
@@ -176,6 +217,9 @@ pub fn embed_questions(
         let vectors = embedder.embed(&texts)?;
         if vectors.len() != chunk.len() {
             return Err(AppError::msg("The embedding adapter returned the wrong number of vectors."));
+        }
+        if let Some(first) = vectors.first() {
+            model_id = sync_detected_dimensions(lib, &model_name, first.len())?;
         }
         for ((id, _, hash), vector) in chunk.iter().zip(vectors.into_iter()) {
             lib.store_embedding(*id, model_id, hash, &vector)?;
@@ -198,9 +242,10 @@ pub fn embed_query_with_timeout(
         .get_setting("adapter_mode")?
         .unwrap_or_else(|| "mock".into());
     let model = active_model_name(lib)?;
-    let dims = dimensions_for(&model);
     if mode == "mock" || model == "mock-embed" {
-        let embedder = MockEmbedder { dimensions: dims };
+        let embedder = MockEmbedder {
+            dimensions: dimensions_for("mock-embed"),
+        };
         lib.ensure_embedding_space(embedder.dimensions(), embedder.model_name())?;
         let mut vectors = embedder.embed(&[query.to_string()])?;
         return vectors
@@ -217,14 +262,15 @@ pub fn embed_query_with_timeout(
         endpoint: endpoint.clone(),
         model: model.clone(),
         api_key,
-        dimensions: dims,
+        dimensions: 0,
         requires_key: requires_key(&model, &endpoint),
     };
-    lib.ensure_embedding_space(live.dimensions(), live.model_name())?;
     let mut vectors = live.embed_with_timeout(&[query.to_string()], timeout)?;
-    vectors
+    let vector = vectors
         .pop()
-        .ok_or_else(|| AppError::msg("The embedding adapter returned no query vector."))
+        .ok_or_else(|| AppError::msg("The embedding adapter returned no query vector."))?;
+    sync_detected_dimensions(lib, &model, vector.len())?;
+    Ok(vector)
 }
 
 pub fn catalog() -> Vec<(&'static str, usize, &'static str)> {
@@ -232,8 +278,10 @@ pub fn catalog() -> Vec<(&'static str, usize, &'static str)> {
         ("mock-embed", 384, "local"),
         ("MiniLM local", 384, "local"),
         ("text-embedding-3-small", 1536, "remote"),
+        ("text-embedding-3-large", 3072, "remote"),
         ("bge-m3", 1024, "local"),
         ("nomic-embed-text", 768, "local"),
+        ("qwen3-embedding-4b", 2560, "local"),
     ]
 }
 

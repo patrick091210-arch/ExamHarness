@@ -110,6 +110,9 @@ pub fn run() {
             commands::delete_import,
             commands::restore_deleted,
             commands::check_services,
+            commands::fetch_remote_models,
+            commands::test_service_connection,
+            commands::start_reindex,
             commands::get_ui_state,
             commands::save_ui_state
         ])

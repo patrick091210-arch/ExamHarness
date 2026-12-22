@@ -106,6 +106,10 @@ pub struct QuestionEdit {
     pub alt_text: Option<String>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub adapter_mode: String,
@@ -124,6 +128,12 @@ pub struct AppSettings {
     pub tectonic_timeout_sec: i64,
     pub default_template: String,
     pub onboarding_complete: bool,
+    #[serde(default = "default_true")]
+    pub auto_compile_preview: bool,
+    #[serde(default)]
+    pub default_export_dir: Option<String>,
+    #[serde(default)]
+    pub embedding_dimensions: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

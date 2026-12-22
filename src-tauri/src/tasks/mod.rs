@@ -2,6 +2,7 @@ pub mod errors;
 pub mod event;
 pub mod compose_task;
 pub mod import_task;
+pub mod reindex_task;
 pub mod runtime;
 
 pub use event::*;
