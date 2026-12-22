@@ -261,7 +261,7 @@ function stageList(total: number, taskType: string): { id: string; label: string
       { id: "ready", label: "完成" },
     ].slice(0, total);
   }
-  if (taskType === "exam_compose" || taskType === "pdf_export") {
+  if (taskType === "exam_compose") {
     return [
       { id: "understand", label: "理解" },
       { id: "retrieve", label: "检索" },
@@ -269,6 +269,20 @@ function stageList(total: number, taskType: string): { id: string; label: string
       { id: "check", label: "校验" },
       { id: "typeset", label: "排版" },
       { id: "done", label: "完成" },
+    ].slice(0, total);
+  }
+  if (taskType === "pdf_export") {
+    return [
+      { id: "ensure", label: "确认排版" },
+      { id: "write", label: "写入 PDF" },
+      { id: "done", label: "导出完成" },
+    ].slice(0, total);
+  }
+  if (taskType === "index_embed") {
+    return [
+      { id: "prepare", label: "检查题目" },
+      { id: "embed", label: "生成向量" },
+      { id: "done", label: "索引完成" },
     ].slice(0, total);
   }
   return Array.from({ length: total }, (_, i) => ({ id: String(i), label: `步骤 ${i + 1}` }));

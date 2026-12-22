@@ -3,26 +3,29 @@ import {
   addExamItem,
   compileExam,
   compileOutcome,
-  startCompile,
-  waitForTask,
-  composeExam,
   examPdfDataUrl,
-  exportExam,
-  startExport,
   getExam,
+  getSettings,
   listApproved,
+  listExams,
   loadMockBank,
   newExam,
+  pickExportDirectory,
   qaExam,
   removeExamItem,
   reorderExamItems,
   replaceExamItem,
+  saveSettings,
+  startCompile,
+  startCompose,
+  startExport,
+  waitForTask,
 } from "./api";
+import { engineLabel, inspectorNote, statusLabel, subjectLabel } from "./copy/zh-Hans";
 import { KatexPreview } from "./KatexPreview";
 import { PdfPreview } from "./PdfPreview";
-import type { CompileOutcome, ExamRecord, QaReport, QuestionRecord, Subject } from "./types";
-import { engineLabel, inspectorNote, statusLabel, subjectLabel } from "./copy/zh-Hans";
 import { RepairChangeSheet, type RepairChange } from "./RepairChangeSheet";
+import type { CompileOutcome, ExamRecord, QaReport, QuestionRecord, Subject } from "./types";
 
 function templateLabel(template: string): string {
   if (template === "ap_mcq") return "选择题卷";
@@ -77,10 +80,10 @@ export function ExamStudio({
 }) {
   const [request, setRequest] = useState(DEFAULT_REQUEST);
   const [subjectCode, setSubjectCode] = useState("CALC_BC");
-  const [units, set单元] = useState("3");
+  const [units, setUnits] = useState("3");
   const [mcqCount, setMcqCount] = useState(2);
   const [frqCount, setFrqCount] = useState(1);
-  const [difficulty, set难度] = useState(3);
+  const [difficulty, setDifficulty] = useState(3);
   const [minutes, setMinutes] = useState(45);
   const [figures, setFigures] = useState(true);
   const [excludeRecent, setExcludeRecent] = useState(true);
@@ -88,10 +91,12 @@ export function ExamStudio({
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [variant, setVariant] = useState<"student" | "teacher">("student");
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [loadingPdf, setLoadingPdf] = useState(false);
   const [qa, setQa] = useState<QaReport | null>(null);
   const [compile, setCompile] = useState<CompileOutcome | null>(null);
   const [bank, setBank] = useState<QuestionRecord[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [autoPreviewEnabled, setAutoPreviewEnabled] = useState(true);
   const [replaceUndo, setReplaceUndo] = useState<{
     examId: number;
     previousId: number;
@@ -102,35 +107,72 @@ export function ExamStudio({
   const [bankNote, setBankNote] = useState<string | null>(null);
   const [repairChange, setRepairChange] = useState<RepairChange | null>(null);
 
+  // Track whether items were edited locally so opening an already-compiled exam does not recompile unnecessarily.
+  const dirtyItemsRef = useRef(false);
+
   const selected = useMemo(
     () => exam?.items.find((item) => item.question_id === selectedId) ?? exam?.items[0] ?? null,
     [exam, selectedId],
   );
 
   useEffect(() => {
-    if (!examId) return;
+    const syncPrefs = () => {
+      getSettings()
+        .then((s) => setAutoPreviewEnabled(s.auto_compile_preview !== false))
+        .catch(() => undefined);
+    };
+    syncPrefs();
+    window.addEventListener("focus", syncPrefs);
+    return () => window.removeEventListener("focus", syncPrefs);
+  }, []);
+
+  useEffect(() => {
+    if (!examId) {
+      dirtyItemsRef.current = false;
+      setExam(null);
+      setSelectedId(null);
+      setCompile(null);
+      setQa(null);
+      setPdfUrl(null);
+      return;
+    }
+    let active = true;
     getExam(examId)
       .then((next) => {
+        if (!active) return;
+        dirtyItemsRef.current = false;
         setExam(next);
         onExamChange(next);
-        setSelectedId(next.items[0]?.question_id ?? null);
+        setSelectedId((cur) =>
+          cur && next.items.some((item) => item.question_id === cur)
+            ? cur
+            : next.items[0]?.question_id ?? null,
+        );
       })
-      .catch((err) => setError(String(err)));
+      .catch((err) => {
+        if (active) setError(String(err));
+      });
+    return () => {
+      active = false;
+    };
   }, [examId]);
 
   useEffect(() => {
     if (!pendingQuestionId) return;
     void (async () => {
+      setBusy("正在添加题目到试卷");
       try {
         let current = exam;
         if (!current) {
-          current = await newExam("未命名试卷");
+          current = await newExam("AP Practice Exam");
         }
         const next = await addExamItem(current.id, pendingQuestionId);
+        dirtyItemsRef.current = true;
         applyExam(next);
       } catch (err) {
         setError(String(err));
       } finally {
+        setBusy(null);
         onPendingConsumed();
       }
     })();
@@ -140,10 +182,19 @@ export function ExamStudio({
   compilePreviewRef.current = () => {
     void compilePreview();
   };
+  const composeRef = useRef<() => void>(() => {});
+  composeRef.current = () => {
+    void compose();
+  };
   useEffect(() => {
     const onCompile = () => compilePreviewRef.current();
+    const onComposeRetry = () => composeRef.current();
     window.addEventListener("apforge-compile", onCompile);
-    return () => window.removeEventListener("apforge-compile", onCompile);
+    window.addEventListener("apforge-compose-retry", onComposeRetry);
+    return () => {
+      window.removeEventListener("apforge-compile", onCompile);
+      window.removeEventListener("apforge-compose-retry", onComposeRetry);
+    };
   }, []);
 
   useEffect(() => {
@@ -152,34 +203,61 @@ export function ExamStudio({
   }, [compileNonce]);
 
   useEffect(() => {
-    if (exportNonce > 0) void exportFiles();
+    if (exportNonce > 0) void exportFiles(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exportNonce]);
 
+  const itemsKey = exam?.items.map((item) => item.question_id).join(",") ?? "";
   useEffect(() => {
-    if (!exam || exam.items.length === 0) return;
+    if (!exam || exam.items.length === 0 || !autoPreviewEnabled || !dirtyItemsRef.current) return;
+    let cancelled = false;
     const handle = window.setTimeout(() => {
+      if (cancelled) return;
+      setBusy("正在自动重新排版预览");
       void compileExam(exam.id)
         .then((outcome) => {
+          if (cancelled) return;
+          dirtyItemsRef.current = false;
           setCompile(outcome);
           applyExam(outcome.exam);
         })
-        .catch((err) => setError(String(err)));
+        .catch((err) => {
+          if (!cancelled) setError(String(err));
+        })
+        .finally(() => {
+          if (!cancelled) setBusy((cur) => (cur === "正在自动重新排版预览" ? null : cur));
+        });
     }, 1500);
-    return () => window.clearTimeout(handle);
-    // D11: recompile 1.5s after the exam contents change.
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
+    // D11: recompile 1.5s after the exam contents change (when enabled).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exam?.id, exam?.items.map((item) => item.question_id).join(",")]);
+  }, [exam?.id, itemsKey, autoPreviewEnabled]);
 
   useEffect(() => {
     if (!exam) {
       setPdfUrl(null);
+      setLoadingPdf(false);
       return;
     }
+    let active = true;
+    setLoadingPdf(true);
     examPdfDataUrl(exam.id, variant)
-      .then(setPdfUrl)
-      .catch(() => setPdfUrl(null));
-  }, [exam, variant, compile]);
+      .then((next) => {
+        if (active) setPdfUrl(next);
+      })
+      .catch(() => {
+        if (active) setPdfUrl(null);
+      })
+      .finally(() => {
+        if (active) setLoadingPdf(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [exam?.id, exam?.updated_at, variant, compile]);
 
   function applyExam(next: ExamRecord) {
     setExam(next);
@@ -192,11 +270,11 @@ export function ExamStudio({
   }
 
   async function compose() {
-    setBusy("正在组卷");
+    setBusy("正在智能组卷并排版");
     setError(null);
     setExportNote(null);
     try {
-      const next = await composeExam({
+      const handle = await startCompose({
         request_text: request,
         blueprint: {
           title: "",
@@ -215,11 +293,23 @@ export function ExamStudio({
           request_text: request,
         },
       });
-      applyExam(next);
-      setCompile(null);
-      setQa(null);
+      window.dispatchEvent(new CustomEvent("apforge-task-open"));
+      await waitForTask(handle.taskId);
+      const exams = await listExams();
+      const newest = exams[0];
+      if (newest) {
+        dirtyItemsRef.current = false;
+        applyExam(newest);
+        const [report, outcome] = await Promise.all([
+          qaExam(newest.id).catch(() => null),
+          compileOutcome(newest.id).catch(() => null),
+        ]);
+        setQa(report);
+        setCompile(outcome);
+      }
     } catch (err) {
-      setError(String(err));
+      const text = String(err).replace(/^Error:\s*/, "");
+      if (!text.includes("已取消")) setError(text);
     } finally {
       setBusy(null);
     }
@@ -227,7 +317,7 @@ export function ExamStudio({
 
   async function compilePreview() {
     if (!exam) return;
-      setBusy("正在生成预览");
+    setBusy("正在生成预览");
     setError(null);
     try {
       const report = await qaExam(exam.id);
@@ -236,6 +326,7 @@ export function ExamStudio({
       window.dispatchEvent(new CustomEvent("apforge-task-open"));
       await waitForTask(handle.taskId);
       const outcome = await compileOutcome(exam.id);
+      dirtyItemsRef.current = false;
       setCompile(outcome);
       applyExam(outcome.exam);
       if (outcome.student.tectonic_status !== "succeeded") {
@@ -245,35 +336,42 @@ export function ExamStudio({
         );
       }
     } catch (err) {
-      setError(String(err));
+      const text = String(err).replace(/^Error:\s*/, "");
+      if (!text.includes("已取消")) setError(text);
     } finally {
       setBusy(null);
     }
   }
 
-  async function exportFiles() {
+  async function exportFiles(chooseFolder = false) {
     if (!exam) return;
-    setBusy("正在导出");
+    setBusy("正在导出学生卷与解析卷");
     setError(null);
+    setExportNote(null);
     try {
-      const { open, save } = await import("@tauri-apps/plugin-dialog");
-      void open;
-      const chosen = await save({
-        defaultPath: "APForge 试卷",
-        title: "选择导出位置",
-      });
-      if (!chosen) {
-        setBusy(null);
-        return;
+      const settings = await getSettings();
+      let dest = !chooseFolder ? settings.default_export_dir : null;
+      if (!dest) {
+        dest = await pickExportDirectory();
+        if (!dest) {
+          setBusy(null);
+          return;
+        }
+        // D4: remember the first export directory as the default export folder.
+        if (!settings.default_export_dir) {
+          await saveSettings({ ...settings, default_export_dir: dest }).catch(() => undefined);
+        }
       }
-      const dest = chosen.replace(/\/[^/]+$/, "");
-      const handle = await startExport(exam.id, dest || chosen);
+      const handle = await startExport(exam.id, dest);
+      window.dispatchEvent(new CustomEvent("apforge-task-open"));
       await waitForTask(handle.taskId);
-      const outcome = await exportExam(exam.id);
-      applyExam(outcome.exam);
-      setExportNote(`已导出到 ${dest || chosen}`);
+      const refreshed = await getExam(exam.id);
+      dirtyItemsRef.current = false;
+      applyExam(refreshed);
+      setExportNote(`已导出到 ${dest}`);
     } catch (err) {
-      setError(String(err));
+      const text = String(err).replace(/^Error:\s*/, "");
+      if (!text.includes("已取消")) setError(text);
     } finally {
       setBusy(null);
     }
@@ -286,11 +384,20 @@ export function ExamStudio({
     const next = index + delta;
     if (next < 0 || next >= ids.length) return;
     [ids[index], ids[next]] = [ids[next], ids[index]];
-    applyExam(await reorderExamItems(exam.id, ids));
+    setBusy("正在调整题序");
+    try {
+      dirtyItemsRef.current = true;
+      applyExam(await reorderExamItems(exam.id, ids));
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function ensureBank() {
-    setBusy("正在载入示例题");
+    setBusy("正在载入示例题库并建立索引");
+    setError(null);
     try {
       const approved = await loadMockBank();
       setBank(await listApproved());
@@ -313,13 +420,13 @@ export function ExamStudio({
             subjectCode={subjectCode}
             setSubjectCode={setSubjectCode}
             units={units}
-            set单元={set单元}
+            setUnits={setUnits}
             mcqCount={mcqCount}
             setMcqCount={setMcqCount}
             frqCount={frqCount}
             setFrqCount={setFrqCount}
             difficulty={difficulty}
-            set难度={set难度}
+            setDifficulty={setDifficulty}
             minutes={minutes}
             setMinutes={setMinutes}
             figures={figures}
@@ -333,15 +440,23 @@ export function ExamStudio({
           />
         </section>
         <div className="empty">
-          <p>从题库添加题目，然后生成预览。</p>
+          <p>在左侧点击“生成试卷”，或从题库添加题目，即可生成可打印的高清 PDF 试卷。</p>
           <button className="btn" onClick={() => void ensureBank()} disabled={!!busy}>
-            载入示例题库
+            {busy === "正在载入示例题库并建立索引" ? "正在载入示例题…" : "载入示例题库"}
           </button>
+          {busy && (
+            <div className="wizard-progress-box" role="status" style={{ marginTop: 12 }}>
+              <div className="inline-bar inline-bar-indeterminate">
+                <span />
+              </div>
+              <p className="caption">{busy}…</p>
+            </div>
+          )}
           {bankNote && <p className="status-ok">{bankNote}</p>}
           {error && <p className="status-error">{error}</p>}
         </div>
         <div className="pdf-empty">
-          <p>点“生成预览”查看排好版的试卷。</p>
+          <p>点“生成试卷”或“生成预览”查看排好版的试卷。</p>
         </div>
       </div>
     );
@@ -357,13 +472,13 @@ export function ExamStudio({
           subjectCode={subjectCode}
           setSubjectCode={setSubjectCode}
           units={units}
-          set单元={set单元}
+          setUnits={setUnits}
           mcqCount={mcqCount}
           setMcqCount={setMcqCount}
           frqCount={frqCount}
           setFrqCount={setFrqCount}
           difficulty={difficulty}
-          set难度={set难度}
+          setDifficulty={setDifficulty}
           minutes={minutes}
           setMinutes={setMinutes}
           figures={figures}
@@ -378,18 +493,19 @@ export function ExamStudio({
       </section>
       <section className="pane studio-items" aria-label="已选题目">
         <div className="studio-item-actions">
-          <button className="btn" type="button" onClick={() => void move(-1)} disabled={!selected}>
+          <button className="btn" type="button" onClick={() => void move(-1)} disabled={!selected || !!busy}>
             上移
           </button>
-          <button className="btn" type="button" onClick={() => void move(1)} disabled={!selected}>
+          <button className="btn" type="button" onClick={() => void move(1)} disabled={!selected || !!busy}>
             下移
           </button>
           <button
             className="btn"
             type="button"
-            disabled={!selected}
-            onClick={() =>
-              selected &&
+            disabled={!selected || !!busy}
+            onClick={() => {
+              if (!selected) return;
+              setBusy("正在寻找类似题");
               void replaceExamItem(exam.id, selected.question_id, false)
                 .then((next) => {
                   const replacement = next.items.find(
@@ -400,51 +516,72 @@ export function ExamStudio({
                     previousId: selected.question_id,
                     replacementId: replacement?.question_id ?? null,
                   });
+                  dirtyItemsRef.current = true;
                   applyExam(next);
                 })
                 .catch((err) => setError(String(err)))
-            }
+                .finally(() => setBusy(null));
+            }}
           >
             换一道类似题
           </button>
           <button
             className="btn"
             type="button"
-            disabled={!selected}
-            onClick={() =>
-              selected &&
-              void replaceExamItem(exam.id, selected.question_id, true).then(applyExam).catch((err) => setError(String(err)))
-            }
+            disabled={!selected || !!busy}
+            onClick={() => {
+              if (!selected) return;
+              setBusy("正在寻找更难的题");
+              void replaceExamItem(exam.id, selected.question_id, true)
+                .then((next) => {
+                  dirtyItemsRef.current = true;
+                  applyExam(next);
+                })
+                .catch((err) => setError(String(err)))
+                .finally(() => setBusy(null));
+            }}
           >
             换一道更难的
           </button>
           <button
             className="btn"
             type="button"
-            disabled={!selected}
-            onClick={() =>
-              selected &&
-              void removeExamItem(exam.id, selected.question_id).then(applyExam).catch((err) => setError(String(err)))
-            }
+            disabled={!selected || !!busy}
+            onClick={() => {
+              if (!selected) return;
+              setBusy("正在移出题目");
+              void removeExamItem(exam.id, selected.question_id)
+                .then((next) => {
+                  dirtyItemsRef.current = true;
+                  applyExam(next);
+                })
+                .catch((err) => setError(String(err)))
+                .finally(() => setBusy(null));
+            }}
           >
             移出试卷
           </button>
         </div>
         {replaceUndo && exam && (
           <p className="caption studio-busy">
-            已换成一道类似题
+            已换成一道类似题{" "}
             <button
               className="btn"
               type="button"
-                onClick={() => {
+              onClick={() => {
+                setBusy("正在撤销换题");
                 void addExamItem(replaceUndo.examId, replaceUndo.previousId)
                   .then((next) =>
                     replaceUndo.replacementId
                       ? removeExamItem(replaceUndo.examId, replaceUndo.replacementId)
                       : next,
                   )
-                  .then(applyExam)
-                  .catch((err) => setError(String(err)));
+                  .then((next) => {
+                    dirtyItemsRef.current = true;
+                    applyExam(next);
+                  })
+                  .catch((err) => setError(String(err)))
+                  .finally(() => setBusy(null));
                 setReplaceUndo(null);
               }}
             >
@@ -468,6 +605,7 @@ export function ExamStudio({
               const ids = exam.items.map((row) => row.question_id).filter((id) => id !== from);
               const at = ids.indexOf(item.question_id);
               ids.splice(at, 0, from);
+              dirtyItemsRef.current = true;
               void reorderExamItems(exam.id, ids).then(applyExam).catch((err) => setError(String(err)));
             }}
           >
@@ -492,6 +630,7 @@ export function ExamStudio({
               onChange={(e) => {
                 const id = Number(e.target.value);
                 if (!id) return;
+                dirtyItemsRef.current = true;
                 void addExamItem(exam.id, id).then(applyExam).catch((err) => setError(String(err)));
                 e.target.value = "";
               }}
@@ -530,17 +669,29 @@ export function ExamStudio({
           <button className="btn" type="button" onClick={() => void compilePreview()} disabled={!!busy}>
             生成预览
           </button>
-          <button className="btn" type="button" onClick={() => void exportFiles()} disabled={!!busy}>
-            导出学生卷
+          <button className="btn-prominent" type="button" onClick={() => void exportFiles(false)} disabled={!!busy}>
+            导出 PDF
           </button>
-          <button className="btn" type="button" onClick={() => { setVariant("teacher"); void exportFiles(); }} disabled={!!busy}>
-            导出解析卷
+          <button className="btn" type="button" onClick={() => void exportFiles(true)} disabled={!!busy}>
+            另存到文件夹…
           </button>
         </div>
-        {busy && <p className="caption studio-busy">{busy}…</p>}
+        {busy && (
+          <div className="studio-busy-strip" role="status">
+            <div className="inline-bar inline-bar-indeterminate">
+              <span />
+            </div>
+            <span className="caption">{busy}…</span>
+          </div>
+        )}
         {error && <p className="status-error error-banner">{error}</p>}
         {exportNote && <p className="status-ok error-banner">{exportNote}</p>}
-        <PdfPreview dataUrl={pdfUrl} label={variant === "teacher" ? "解析卷预览" : "学生卷预览"} />
+        <PdfPreview
+          dataUrl={pdfUrl}
+          loading={loadingPdf}
+          loadingText={variant === "teacher" ? "正在读取解析卷 PDF…" : "正在读取学生卷 PDF…"}
+          label={variant === "teacher" ? "解析卷预览" : "学生卷预览"}
+        />
       </section>
       {inspector && (
         <aside className="pane inspector-pane" aria-label="试卷详情">
@@ -639,13 +790,13 @@ function RequestForm(props: {
   subjectCode: string;
   setSubjectCode: (value: string) => void;
   units: string;
-  set单元: (value: string) => void;
+  setUnits: (value: string) => void;
   mcqCount: number;
   setMcqCount: (value: number) => void;
   frqCount: number;
   setFrqCount: (value: number) => void;
   difficulty: number;
-  set难度: (value: number) => void;
+  setDifficulty: (value: number) => void;
   minutes: number;
   setMinutes: (value: number) => void;
   figures: boolean;
@@ -667,7 +818,7 @@ function RequestForm(props: {
     >
       <h2>组卷要求</h2>
       <p className="caption">选一个场景开始</p>
-      <div className="chip-row">
+      <div className="chip-row" style={{ padding: "0 0 8px" }}>
         {PRESETS.map((preset) => (
           <button
             key={preset.name}
@@ -678,7 +829,7 @@ function RequestForm(props: {
               props.setMcqCount(preset.mcq);
               props.setFrqCount(preset.frq);
               props.setMinutes(preset.minutes);
-              props.set单元(preset.units);
+              props.setUnits(preset.units);
             }}
           >
             {preset.name}
@@ -696,8 +847,8 @@ function RequestForm(props: {
             if (parsed.mcq !== undefined) props.setMcqCount(parsed.mcq);
             if (parsed.frq !== undefined) props.setFrqCount(parsed.frq);
             if (parsed.minutes !== undefined) props.setMinutes(parsed.minutes);
-            if (parsed.units !== undefined) props.set单元(parsed.units);
-            if (parsed.difficulty !== undefined) props.set难度(parsed.difficulty);
+            if (parsed.units !== undefined) props.setUnits(parsed.units);
+            if (parsed.difficulty !== undefined) props.setDifficulty(parsed.difficulty);
           }}
         />
       </label>
@@ -717,7 +868,7 @@ function RequestForm(props: {
       </label>
       <label className="field">
         单元
-        <input value={props.units} onChange={(e) => props.set单元(e.target.value)} />
+        <input value={props.units} onChange={(e) => props.setUnits(e.target.value)} />
       </label>
       <label className="field">
         选择题
@@ -744,7 +895,7 @@ function RequestForm(props: {
           min={1}
           max={5}
           value={props.difficulty}
-          onChange={(e) => props.set难度(Number(e.target.value))}
+          onChange={(e) => props.setDifficulty(Number(e.target.value))}
         />
       </label>
       <label className="field">
@@ -768,13 +919,22 @@ function RequestForm(props: {
         />
         不用最近两年的真题
       </label>
-      <button className="btn-prominent" type="submit" disabled={!!props.busy}>
-        生成试卷
-      </button>{" "}
-      <button className="btn" type="button" onClick={props.onMockBank} disabled={!!props.busy}>
-        载入示例题库
-      </button>
-      {props.busy === "Loading bank" && <p className="caption">正在载入示例题…</p>}
+      <div className="segmented-row">
+        <button className="btn-prominent" type="submit" disabled={!!props.busy}>
+          {props.busy === "正在智能组卷并排版" ? "正在组卷…" : "生成试卷"}
+        </button>
+        <button className="btn" type="button" onClick={props.onMockBank} disabled={!!props.busy}>
+          载入示例题库
+        </button>
+      </div>
+      {props.busy && (
+        <div role="status" style={{ marginTop: 6 }}>
+          <div className="inline-bar inline-bar-indeterminate" style={{ marginBottom: 4 }}>
+            <span />
+          </div>
+          <p className="caption" style={{ margin: 0 }}>{props.busy}…</p>
+        </div>
+      )}
       {props.bankNote && <p className="status-ok caption">{props.bankNote}</p>}
     </form>
   );

@@ -1,121 +1,72 @@
 # APForge
 
-APForge is a local macOS app for AP teachers. It imports source files, lets you review extracted items, stores approved questions in a local bank, composes a practice exam, and compiles student and teacher PDFs on the machine.
+APForge is a local macOS (Apple Silicon) desktop application for AP teachers. It imports exam PDFs, scans, and LaTeX files, lets you review and edit extracted items side-by-side with the original page, stores approved questions in a local searchable bank, composes practice exams from natural-language requests, and compiles print-ready Student and Teacher PDFs on-device.
 
-The desktop shell is Tauri 2. The UI is React, TypeScript, and Tailwind. Review math is rendered with KaTeX. Compiled pages are previewed with PDF.js. The Rust host owns SQLite, file I/O, Keychain, MinerU/LLM/embedding adapters, and the TeX compile.
+The desktop shell is **Tauri 2**. The UI is **React 19 + TypeScript + Tailwind CSS** in Simplified Chinese (while keeping AP question stems, choices, and answers in their original English). Review math renders with **KaTeX**, compiled PDFs render with **PDF.js**, and the **Rust** host owns SQLite (WAL + FTS5 + `sqlite-vec`), file I/O, macOS Keychain storage, MinerU/LLM/embedding adapters, background cancellable task execution, and LaTeX compilation via bundled **Tectonic 0.15.0**.
 
-The library is seeded with these subjects: AP Calculus AB, AP Calculus BC, AP Physics C: Mechanics, AP Physics C: Electricity and Magnetism, AP Physics 1, AP Chemistry, AP Biology, AP United States History, AP English Language, and AP Statistics.
+Seeded subjects (all 10 localized in Chinese): AP Calculus AB, AP Calculus BC, AP Physics C: Mechanics, AP Physics C: Electricity and Magnetism, AP Physics 1, AP Chemistry, AP Biology, AP United States History, AP English Language, and AP Statistics.
 
 ## Workflow
 
-The main window has four workspaces. Settings opens as a separate window.
+The main window has four workspaces plus a dedicated **Settings & Setup Wizard** window (`⌘,` or via the sidebar footer button):
 
-1. **Import & Review** — pick a source, inspect the extracted items, edit LaTeX and metadata, then approve.
-2. **Question Bank** — search and filter approved questions, inspect similar items, edit, or add an item to an exam.
-3. **Exam Studio** — compose from a request, adjust the item list, run QA, compile a preview, and export.
-4. **Exam History** — reopen a saved exam, preview its PDFs, export again, or open it in Exam Studio.
+1. **导入与核对 (Import & Review)** — drag-and-drop or pick a file, monitor the 6-stage background import progress, inspect items side-by-side against the original PDF page, batch-approve clean items or edit LaTeX/metadata, and delete with `⌘Z` undo.
+2. **题库 (Question Bank)** — search approved questions with FTS5 keyword, semantic vector, or hybrid RRF search, filter by subject/type/unit/figures, inspect similar items, rebuild vector embeddings in the background, edit, or add directly to an exam.
+3. **组卷 (Exam Studio)** — describe an exam in Chinese or English (or choose a quick preset), compose via a cancellable 6-stage background task with live progress, reorder/replace/add/remove items, run QA & preview Student/Teacher PDFs, and export to a remembered folder.
+4. **历史试卷 (Exam History)** — browse all generated exams, preview Student/Teacher PDFs, export again, or reopen in Exam Studio.
 
-On first launch, a setup sheet checks connectivity, offers mock mode, and writes a default exam template (`mixed`, `ap_mcq`, or `ap_frq`). Mock mode is the default when no API keys are saved.
+### 5-Step Guided Setup Wizard
 
-### Import & Review
+On first launch — and anytime later via **设置 → 启动配置向导** — a 5-step guided setup wizard walks through configuration with live connection testing at every step:
 
-**Import…** (⌘I) opens a file picker for PDF, TeX, PNG, JPEG, and CSV. The backend also treats `.latex`, GIF, WebP, TIFF, and folders as sources.
+1. **选择方式** — choose between zero-config offline demo mode (`先用示例题体验`), local free models (`LM Studio / Ollama`), or cloud/custom APIs.
+2. **文档识别 (MinerU)** — choose MinerU Cloud API v4 or a self-hosted/local MinerU endpoint, with live probe testing.
+3. **AI 模型 (LLM)** — pick from 10 presets (**LM Studio, Ollama, DeepSeek, SiliconFlow, DashScope/百炼, Zhipu/智谱, OpenAI, OpenRouter, Google Gemini, or Custom OpenAI-compatible**) or type any Base URL and model name, plus one-click **拉取可用模型** (`/v1/models` with Ollama `/api/tags` fallback).
+4. **智能搜题 (Embeddings)** — choose built-in offline index (`mock-embed`, 384 dims), share the LLM provider & key, or configure an independent embedding endpoint/model. Arbitrary vector dimensions (e.g., LM Studio `Qwen3-Embedding-4B-GGUF` 2560 dims, `bge-m3` 1024 dims, `text-embedding-3-large` 3072 dims) are auto-detected and synced to `sqlite-vec`.
+5. **检查并开始** — concurrently checks all four services (MinerU, LLM, Embedding, Typeset) with latency reporting before saving.
 
-Each import:
+### Settings (`⌘,`)
 
-1. Parses the source to Markdown and images.
-2. Splits the extract into atomic MCQ and FRQ items, keeping shared stimuli together.
-3. Copies figures into the library and rewrites image paths.
-4. Leaves the items in **Needs Review**.
+Settings opens in a resizable `780×680` window with four tabs and a top **启动配置向导** CTA:
 
-The review layout shows the import queue, a KaTeX preview, a LaTeX editor, and an inspector. You can edit the stem, choices, answer, scoring notes, subject, kind, unit, CED tags, difficulty, source year, and figure alt text. Figures smaller than 400×300 are flagged as low resolution. Missing figures are flagged, and an item with a missing image cannot be approved.
-
-**Approve** files the item in the Question Bank and embeds it for search. When every item from an import is approved, that import is marked done.
-
-In mock mode, the chosen file is only checked for existence. Parse and split always use the bundled Calculus BC fixture, including a shared velocity graph, a low-resolution sketch, and one missing image. The source files live in `src-tauri/fixtures/mock/` and ship inside the app resources so mock import works after install.
-
-### Question Bank
-
-The bank lists approved questions only. The toolbar search and inspector filters (subject, kind, unit, image, difficulty) run together. Columns sort by stem, kind, unit, difficulty, and status.
-
-Search mode is set in Settings › Search:
-
-- **Keyword** — SQLite FTS5
-- **Semantic** — nearest-neighbor vectors in sqlite-vec
-- **Hybrid** — reciprocal rank fusion of the two (the default)
-
-The inspector shows the stem, choices, figures, answer, and explanation or scoring notes. **Similar items** ranks other approved questions by vector distance. You can edit an approved item or **Add to Exam**, which opens Exam Studio and appends the question. If no exam is open, APForge creates an untitled draft.
-
-### Exam Studio
-
-Compose from a natural-language request plus structured fields: subject, units, MCQ count, FRQ count, difficulty, time limit, “must include figures,” and “exclude recent items.” Recent means source year 2024 or later. The composer retrieves approved candidates with hybrid search, then selects and orders items. Stimulus groups stay together.
-
-**Load Mock Bank** imports the Calculus BC fixture, approves every item that has no missing image, and switches adapter mode to mock.
-
-After compose you can move items up or down, replace a selected item with a similar or harder one, remove an item, or add another approved question from the bank. The inspector shows coverage, QA, and compile status.
-
-**Compile Preview** (⌘R) runs QA, then compiles a student PDF and a teacher PDF. QA checks LaTeX delimiters and braces, figure files, `keepaspectratio` and max width, MCQ choices A–E, numbering, and that every item has an answer. If compile fails, the engine may retry after a repair pass (up to three repairs). The failing item is marked in the list.
-
-The preview toggles Student and Teacher. The student edition is the exam. The teacher edition adds keys on each item and an answer-key section with scoring notes.
-
-**Export…** writes `student.pdf`, `teacher.pdf`, and `exam-latex.zip` (student TeX, teacher TeX, and figures). If the exam is not already compiled, export compiles first.
-
-### Exam History
-
-History lists every saved exam, newest update first, with compile time and status. Select a row to preview the student or teacher PDF. **Open in Studio** loads that exam into Exam Studio. **Export PDF…** writes the same student PDF, teacher PDF, and LaTeX zip as Exam Studio.
-
-### Settings
-
-Open Settings with ⌘, or **APForge › Settings…**. Panes:
-
-| Pane | What it stores |
+| Pane | What it manages |
 | --- | --- |
-| General | Default subject; adapter mode Mock or Live |
-| Library | The library folder path (read-only) |
-| Compile | Engine (Automatic / Tectonic / system XeLaTeX / system pdflatex) and timeout, 5–600 seconds (default 120) |
-| Search | Keyword, Semantic, or Hybrid; embedding model and endpoint |
-| Accounts | MinerU endpoint and mode; LLM endpoint and model; MinerU, LLM, and embedding API keys |
+| 连接状态 | Live concurrent health check of MinerU, AI Model, Embeddings, and Typeset engine |
+| 模型与接口 | Adapter mode (Live / Mock), MinerU mode/endpoint/key, LLM presets/Base URL/model discovery/key, Embedding presets/Base URL/arbitrary model/auto-detected dimensions/key, per-service live test buttons |
+| 排版与存储 | Default subject, remembered default export folder picker, library folder path (Reveal in Finder), background one-click vector reindexing |
+| 高级选项 | Search mode (Hybrid / Keyword / Semantic), 1.5s auto-compile preview toggle, compile engine (`auto` / `tectonic` / `xelatex` / `pdflatex`), compile timeout (5–600s) |
 
-API keys go to the OS credential store (macOS Keychain, service `app.apforge.desktop`). SQLite keeps only a reference that a key exists, never the secret.
+API keys are stored exclusively in the OS credential store (**macOS Keychain**, service `app.apforge.desktop`, with in-process caching to avoid repeated IPC prompts). SQLite stores only a boolean reference, never raw secrets.
 
-## Mock mode and live keys
+## Concurrency & Progress UX
 
-**Mock** is the default. Import, split, compose, compile repair, and embeddings use local fixtures and a deterministic mock embedder. No MinerU, LLM, or embedding key is required. The first-launch **Check Connection** step stays in mock mode when keys are absent.
+- All database, Keychain, filesystem, network, and compilation commands execute off the main thread (`spawn_blocking` + SQLite WAL + 10s `busy_timeout`), using short-lived connections for long I/O so tab switches, searches, and previews never freeze.
+- Long-running workflows (Import & Parse, Exam Compose & Compile, PDF Export, Vector Reindex) run as cancellable background tasks with unified multi-stage progress panels, a top-bar progress capsule, macOS Dock progress indicator, and actionable recovery prompts.
+- All interactive operations (PDF decoding/rendering, batch approval, search, similar-item lookup, connection testing, model discovery) show inline progress indicators, and destructive actions use non-blocking confirmation dialogs with `⌘Z` undo.
 
-**Live** uses the keys and endpoints in Settings › Accounts:
+## Local Library
 
-- **MinerU** parses the source. Cloud mode calls MinerU API v4 at the configured endpoint (default `https://mineru.net`) and needs a MinerU key. Custom mode posts the file to a local or custom endpoint; a key is optional.
-- **LLM** splits the extract into questions and, in Exam Studio, selects items and repairs failed LaTeX. It calls an OpenAI-compatible `/v1/chat/completions` endpoint (defaults: `https://api.openai.com`, model `gpt-4o-mini`) and needs an LLM key.
-- **Embeddings** power semantic and hybrid search. Defaults are model `mock-embed` and hybrid search. Live models are `text-embedding-3-small` (OpenAI-compatible, key required unless the endpoint is local), and `bge-m3` or `nomic-embed-text` (default endpoint `http://127.0.0.1:11434`). Settings also lists **MiniLM local**; that option still calls the configured `/v1/embeddings` endpoint and does not ship a MiniLM runtime.
-
-While adapter mode is Mock, embeddings stay on the mock embedder even if another model is selected in Settings.
-
-## Local library
-
-The library lives in the OS data directory under `APForge`:
+Stored in the OS application data directory (override with `APFORGE_LIBRARY`):
 
 - macOS: `~/Library/Application Support/APForge`
-- Override with the `APFORGE_LIBRARY` environment variable
+- Contains `library.sqlite` (WAL), `assets/questions/`, `imports/`, `compiles/`, `previews/`, `exports/`, and `templates/`.
+- Workspace tab and last opened exam ID are automatically persisted and restored on relaunch.
 
-Settings › Library shows the resolved path. The folder holds `library.sqlite` (WAL), copied figures under `assets/questions/`, per-import extracts under `imports/`, compile work under `compiles/`, preview PDFs under `previews/`, export files under `exports/`, and a default template marker under `templates/`.
+## Compile & Export
 
-## Compile and export
-
-Compile prefers the bundled Tectonic 0.15.0 sidecar. Automatic mode uses Tectonic when it is present, then system `pdflatex`, then system `xelatex`. Settings › Compile can force Tectonic, XeLaTeX, or pdflatex. XeLaTeX and pdflatex stay disabled when those binaries are not on `PATH`.
-
-Each successful compile writes student and teacher PDFs into the library. Export copies those PDFs and builds the LaTeX zip under `exports/<exam-uuid>/`.
+- Prefers the bundled **Tectonic 0.15.0** sidecar (`src-tauri/binaries/tectonic-aarch64-apple-darwin`), with optional fallback to system `pdflatex` or `xelatex`.
+- Automatic LaTeX repair retries up to 3 times on compile errors and shows a before/after diff sheet.
+- Export writes `学生卷.pdf`, `解析卷.pdf`, and `试卷源码.zip` (preserving repaired `.tex` sources and figures) to the chosen or remembered export directory.
 
 ## Develop
 
-Needs Node.js, npm, and a Rust toolchain. On Apple Silicon:
+Requires Node.js (v20+), npm, and a Rust toolchain on Apple Silicon macOS:
 
 ```bash
 npm install
 bash scripts/fetch-tectonic.sh
 npm run tauri dev
 ```
-
-`scripts/fetch-tectonic.sh` downloads Tectonic 0.15.0 for `aarch64-apple-darwin` into `src-tauri/binaries/`. The desktop app is required for import, save, compile, and export. A browser-only Vite session cannot talk to the Rust host.
 
 ## Test
 
@@ -124,46 +75,26 @@ bash scripts/fetch-tectonic.sh
 npm test
 ```
 
-Frontend tests are `tsc --noEmit`. Rust tests cover mock ingest, bank search, compose/QA/compile/export, first-launch defaults, Tectonic detection, and a mock smoke path from import through export. The macOS Keychain round-trip test runs only on macOS.
+- **Frontend (`npm run test:frontend`)**: `tsc --noEmit` + Node unit tests (`src/providers.test.ts`).
+- **Rust (`npm run test:rust`)**: 73+ unit & regression tests covering SQLite WAL concurrency, migrations, MinerU/LLM/embedding adapters, dynamic embedding dimensions, model discovery, QA & LaTeX escaping, compose/compile/export, soft-delete undo, and task progress invariants.
 
-## Build the Apple Silicon app and dmg
-
-On an Apple Silicon Mac:
+## Build Apple Silicon `.app` and `.dmg`
 
 ```bash
 bash scripts/package-macos.sh
 ```
 
-The script exits on any other OS or CPU. It fetches Tectonic, runs `npm install`, then:
-
-```bash
-npm run tauri build -- --target aarch64-apple-darwin --bundles app,dmg
-```
-
-It checks that `APForge.app`, a `.dmg`, and the Tectonic sidecar exist, then prints each artifact path and size. Bundle targets and a macOS 12.0 minimum are set in `src-tauri/tauri.conf.json`. A `.dmg` exists only after this script (or an equivalent `tauri build`) finishes and the file is present on disk.
-
-## Keyboard shortcuts
+## Keyboard Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| ⌘I | Import… |
-| ⌘K | Focus search |
-| ⌘F | Find in this view |
-| ⌘N | New exam |
-| ⌘R | Compile preview |
-| ⌘, | Settings |
-| ⌘⌥I | Show or hide the inspector |
-| ⌘⇧/ | APForge Help |
-
-The menu bar also switches workspaces, toggles the sidebar, approves the selected review item, and exports the current exam.
-
-## Current limits
-
-- The packaged `.app` is ad-hoc signed. The build does not use a Developer ID certificate and is not notarized. Gatekeeper may block a downloaded copy until you open it explicitly.
-- After relaunch, Exam Studio does not restore the last exam. Open it from Exam History with **Open in Studio**.
-- Mock import does not parse the file you picked; it always loads the Calculus BC fixture.
-- **Load Mock Bank** sets adapter mode to mock.
-- Settings › Library shows the path and does not move the library.
-- Export writes into the library `exports/` folder. It does not open a save dialog.
-- **MiniLM local** is a settings label only. There is no bundled MiniLM model.
-- System XeLaTeX and pdflatex are optional. Compile uses them only when they are installed and selected or when Tectonic is missing.
+| `⌘I` | 导入试卷… (Import) |
+| `⌘K` | 聚焦搜索 (Focus search) |
+| `⌘F` | 在当前页查找 (Find in view) |
+| `⌘N` | 新建试卷 (New exam) |
+| `⌘R` | 生成预览 (Compile preview) |
+| `⌘Z` | 撤销删除 (Undo delete) |
+| `⌘,` | 设置与配置向导 (Settings) |
+| `⌘⌥I` | 显示/隐藏详情栏 (Toggle inspector) |
+| `⌘.` | 取消当前后台任务 (Cancel active task) |
+| `⌘⇧/` | APForge 帮助 (Help) |

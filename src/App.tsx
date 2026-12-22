@@ -3,34 +3,41 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   approveQuestion,
   bankUnits,
+  continueWait,
+  deleteQuestion,
+  getExam,
   getOnboarding,
-  getSettings,
   getReviewQueue,
+  getSettings,
   getSubjects,
   getUiState,
-  saveUiState,
-  startImport,
-  waitForTask,
-  continueWait,
-  openSettingsWindow,
-  restoreDeleted,
-  previewDeleteQuestion,
-  deleteQuestion,
   inTauri,
+  loadMockBank,
   onImportProgress,
   onMenu,
+  openSettingsWindow,
   pickImportFile,
+  previewDeleteQuestion,
+  restoreDeleted,
+  saveUiState,
+  startImport,
+  startReindex,
+  waitForTask,
+  type DeleteUndo,
 } from "./api";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { copy, glossary } from "./copy/zh-Hans";
+import { ExamHistory } from "./ExamHistory";
+import { ExamStudio } from "./ExamStudio";
+import { FirstLaunch } from "./FirstLaunch";
+import { ImportReview } from "./ImportReview";
+import { QuestionBank } from "./QuestionBank";
+import { RepairChangeSheet, type RepairChange } from "./RepairChangeSheet";
+import { SettingsWindow } from "./SettingsWindow";
 import { TaskCapsule } from "./tasks/TaskCapsule";
 import { TaskGallery } from "./tasks/TaskGallery";
 import { TaskProgressPanel } from "./tasks/TaskProgressPanel";
 import { useTasks } from "./tasks/useTasks";
-import { ExamHistory } from "./ExamHistory";
-import { ExamStudio } from "./ExamStudio";
-import { FirstLaunch } from "./FirstLaunch";
-import { QuestionBank } from "./QuestionBank";
-import { SettingsWindow } from "./SettingsWindow";
-import { ImportReview } from "./ImportReview";
 import type {
   ExamRecord,
   ImportProgress,
@@ -39,8 +46,6 @@ import type {
   Subject,
   Workspace,
 } from "./types";
-import { copy, glossary } from "./copy/zh-Hans";
-import { RepairChangeSheet, type RepairChange } from "./RepairChangeSheet";
 
 const WORKSPACES: { id: Workspace; label: string; icon: string }[] = [
   { id: "import", label: glossary.importReview, icon: "tray" },
@@ -57,6 +62,7 @@ function Glyph({ name }: { name: string }) {
     clock: "M8 2.8a5.2 5.2 0 1 1 0 10.4A5.2 5.2 0 0 1 8 2.8Zm0 2.2v3.2l2.2 1.3",
     sidebar: "M2.5 3.5h11v9h-11v-9Zm3.2 0v9",
     inspector: "M2.5 3.5h11v9h-11v-9Zm7.3 0v9",
+    gear: "M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6ZM8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1",
   };
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3">
@@ -100,12 +106,33 @@ function PrimaryWindow() {
   const { tasks, cancel } = useTasks();
   const [panelOpen, setPanelOpen] = useState(false);
   const [repairChange, setRepairChange] = useState<RepairChange | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{
+    id: number;
+    force: boolean;
+    message: string;
+  } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const lastImportPathRef = useRef<string | null>(null);
+
   useEffect(() => {
     const open = () => setPanelOpen(true);
     window.addEventListener("apforge-task-open", open);
     return () => window.removeEventListener("apforge-task-open", open);
   }, []);
-  const undoRef = useRef<import("./api").DeleteUndo | null>(null);
+
+  // Re-sync adapter mode banner whenever returning from Settings window
+  useEffect(() => {
+    if (!inTauri()) return;
+    const syncMode = () => {
+      getSettings()
+        .then((settings) => setSampleMode(settings.adapter_mode === "mock"))
+        .catch(() => undefined);
+    };
+    window.addEventListener("focus", syncMode);
+    return () => window.removeEventListener("focus", syncMode);
+  }, []);
+
+  const undoRef = useRef<DeleteUndo | null>(null);
   const onboardingCompleteRef = useRef(false);
   onboardingCompleteRef.current = Boolean(onboarding?.complete);
   useEffect(() => {
@@ -127,6 +154,7 @@ function PrimaryWindow() {
       window.removeEventListener("keydown", onKey);
     };
   }, []);
+
   const [dismissedTasks, setDismissedTasks] = useState<string[]>([]);
   const [uiZoom, setUiZoom] = useState(() => {
     const stored = Number(localStorage.getItem("ui-zoom") || "1");
@@ -153,6 +181,7 @@ function PrimaryWindow() {
     window.addEventListener("keydown", onZoom);
     return () => window.removeEventListener("keydown", onZoom);
   }, []);
+
   const taskViews = Object.values(tasks);
   const newest = (views: typeof taskViews) =>
     views.slice().sort((a, b) => b.updatedAt - a.updatedAt)[0];
@@ -185,10 +214,11 @@ function PrimaryWindow() {
     setQueue(nextQueue);
     setSubjects(nextSubjects);
     setUnits(nextUnits);
-    if (!selectedId) {
-      const first = nextQueue.flatMap((g) => g.items)[0];
-      if (first) setSelectedId(first.question.id);
-    }
+    setSelectedId((current) => {
+      const all = nextQueue.flatMap((g) => g.items);
+      if (current && all.some((i) => i.question.id === current)) return current;
+      return all[0]?.question.id ?? null;
+    });
   }
 
   // The menu listener is registered once, so it calls through a ref that is
@@ -221,7 +251,13 @@ function PrimaryWindow() {
       setWorkspace("studio");
       setExportNonce((n) => n + 1);
     }
-    if (id === "add_to_exam") setWorkspace("studio");
+    if (id === "add_to_exam") {
+      if (workspace === "bank") {
+        window.dispatchEvent(new Event("apforge-add-selected-to-exam"));
+      } else {
+        setWorkspace("studio");
+      }
+    }
   };
 
   useEffect(() => {
@@ -242,7 +278,6 @@ function PrimaryWindow() {
           setWorkspace(state.workspace);
         }
         if (state.examId) {
-          const { getExam } = await import("./api");
           const restored = await getExam(state.examId).catch(() => null);
           if (restored) setExam(restored);
         }
@@ -288,6 +323,7 @@ function PrimaryWindow() {
     setError(null);
     const chosen = path ?? (await pickImportFile());
     if (!chosen) return;
+    lastImportPathRef.current = chosen;
     setBusy(true);
     try {
       const handle = await startImport(chosen, force);
@@ -315,6 +351,39 @@ function PrimaryWindow() {
       await refresh();
     } catch (err) {
       setError(String(err));
+    }
+  }
+
+  async function requestDeleteSelected() {
+    if (!selected) return;
+    setError(null);
+    try {
+      const preview = await previewDeleteQuestion(selected.question.id);
+      const names = preview.exams.map((item) => item.title).join("、");
+      setPendingDelete({
+        id: selected.question.id,
+        force: preview.exams.length > 0,
+        message: names
+          ? `这道题正在这些试卷里使用：${names}。删除后这些试卷会缺题，仍要删除吗？可以用 ⌘Z 撤销。`
+          : "删除这道题？删除后可以用 ⌘Z 撤销。",
+      });
+    } catch (err) {
+      setError(String(err));
+    }
+  }
+
+  async function confirmDeleteSelected() {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      const undo = await deleteQuestion(pendingDelete.id, pendingDelete.force);
+      window.dispatchEvent(new CustomEvent("apforge-undo", { detail: undo }));
+      setPendingDelete(null);
+      await refresh();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -347,16 +416,24 @@ function PrimaryWindow() {
     <div className={`app-shell ${sidebar ? "" : "sidebar-hidden"}`}>
       {sidebar && (
         <nav className="sidebar" aria-label={copy.workspaces}>
-          {WORKSPACES.map((item) => (
-            <button
-              key={item.id}
-              aria-current={workspace === item.id ? "page" : undefined}
-              onClick={() => setWorkspace(item.id)}
-            >
-              <Glyph name={item.icon} />
-              {item.label}
+          <div className="sidebar-nav">
+            {WORKSPACES.map((item) => (
+              <button
+                key={item.id}
+                aria-current={workspace === item.id ? "page" : undefined}
+                onClick={() => setWorkspace(item.id)}
+              >
+                <Glyph name={item.icon} />
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <div className="sidebar-footer">
+            <button type="button" onClick={() => void openSettingsWindow()}>
+              <Glyph name="gear" />
+              设置与配置向导
             </button>
-          ))}
+          </div>
         </nav>
       )}
       <div className="main-col">
@@ -391,14 +468,14 @@ function PrimaryWindow() {
             }}
           />
           {workspace !== "bank" && (
-          <input
-            ref={searchRef}
-            type="search"
-            placeholder={workspace === "import" ? copy.searchImports : copy.search}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            aria-label={copy.search}
-          />
+            <input
+              ref={searchRef}
+              type="search"
+              placeholder={workspace === "import" ? copy.searchImports : copy.search}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              aria-label={copy.search}
+            />
           )}
           <button
             className="btn icon-btn"
@@ -418,22 +495,7 @@ function PrimaryWindow() {
             </button>
           )}
           {workspace === "import" && selected && (
-            <button
-              className="btn"
-              type="button"
-              onClick={() =>
-                void previewDeleteQuestion(selected.question.id).then(async (preview) => {
-                  const names = preview.exams.map((exam) => exam.title).join("、");
-                  const message = names
-                    ? `这道题正在这些试卷里使用：${names}。仍要删除吗？`
-                    : "删除这道题？可以用 ⌘Z 撤销。";
-                  if (!window.confirm(message)) return;
-                  const undo = await deleteQuestion(selected.question.id, preview.exams.length > 0);
-                  window.dispatchEvent(new CustomEvent("apforge-undo", { detail: undo }));
-                  await refresh();
-                })
-              }
-            >
+            <button className="btn" type="button" onClick={() => void requestDeleteSelected()}>
               删除
             </button>
           )}
@@ -450,15 +512,9 @@ function PrimaryWindow() {
         </header>
         {sampleMode && sampleBanner && onboarding?.complete && (
           <p className="sample-banner" role="status">
-            正在使用示例题库
-            <button
-              className="btn"
-              type="button"
-              onClick={() => {
-                void import("./api").then(({ openSettingsWindow }) => openSettingsWindow());
-              }}
-            >
-              连接我的服务
+            正在使用示例题库（离线体验）
+            <button className="btn" type="button" onClick={() => void openSettingsWindow()}>
+              配置我的接口与模型
             </button>
             <button
               className="btn"
@@ -488,14 +544,66 @@ function PrimaryWindow() {
               onCancel={() => void cancel(focusTask.latest.taskId)}
               onBackground={() => setPanelOpen(false)}
               onAction={(action) => {
-                const taskId = focusTask.latest.taskId;
+                const latest = focusTask.latest;
+                const taskId = latest.taskId;
                 if (action.id === "wait_more") {
                   void continueWait(taskId);
                   return;
                 }
                 if (action.id === "recheck" || action.id === "retry") {
                   setPanelOpen(false);
+                  if (latest.taskType === "import_parse") {
+                    void beginImport(lastImportPathRef.current ?? undefined);
+                  } else if (latest.taskType === "exam_compose") {
+                    setWorkspace("studio");
+                    window.dispatchEvent(new Event("apforge-compose-retry"));
+                  } else if (latest.taskType === "pdf_export") {
+                    setWorkspace("studio");
+                    setExportNonce((n) => n + 1);
+                  } else if (latest.taskType === "index_embed") {
+                    void startReindex().then(() => setPanelOpen(true));
+                  }
+                  return;
+                }
+                if (action.id === "choose_file") {
+                  setPanelOpen(false);
                   void beginImport();
+                  return;
+                }
+                if (action.id === "force_reimport") {
+                  setPanelOpen(false);
+                  void beginImport(lastImportPathRef.current ?? undefined, true);
+                  return;
+                }
+                if (action.id === "open_duplicate_import") {
+                  setPanelOpen(false);
+                  setWorkspace("import");
+                  void refresh();
+                  return;
+                }
+                if (action.id === "use_demo") {
+                  setPanelOpen(false);
+                  void loadMockBank()
+                    .then(() => {
+                      setSampleMode(true);
+                      return refresh();
+                    })
+                    .catch((err) => setError(String(err)));
+                  return;
+                }
+                if (action.id === "loosen_request") {
+                  setPanelOpen(false);
+                  setWorkspace("studio");
+                  return;
+                }
+                if (action.id === "edit_question") {
+                  setPanelOpen(false);
+                  setWorkspace("import");
+                  return;
+                }
+                if (action.id === "copy_diagnostics") {
+                  const text = `Task ${latest.taskId} (${latest.taskType})\nStage: ${latest.stageId} (${latest.status})\n${latest.technicalDetail ?? latest.liveMessage}`;
+                  void navigator.clipboard?.writeText(text).catch(() => undefined);
                   return;
                 }
                 if (action.id === "open_settings" || action.id === "update_key") {
@@ -509,7 +617,7 @@ function PrimaryWindow() {
                   return;
                 }
                 if (action.id === "reveal_in_finder" || action.id === "open_file") {
-                  const path = focusTask.latest.summary?.stats.find((stat) => stat.label === "位置")?.value;
+                  const path = latest.summary?.stats.find((stat) => stat.label === "位置")?.value;
                   if (path) {
                     void import("@tauri-apps/plugin-opener").then(({ revealItemInDir }) => revealItemInDir(path));
                   }
@@ -541,60 +649,60 @@ function PrimaryWindow() {
           </div>
         )}
         <div className="workspace">
-        {workspace === "import" && (
-          <ImportReview
-            queue={queue}
-            search={search}
-            selected={selected}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            inspector={inspector}
-            subjects={subjects}
-            onSaved={refresh}
-            onImport={() => void beginImport()}
-            dragging={dragging}
-          />
-        )}
-        {workspace === "bank" && (
-          <QuestionBank
-            search={search}
-            inspector={inspector}
-            subjects={subjects}
-            units={units}
-            onGoImport={() => setWorkspace("import")}
-            onChanged={refresh}
-            onAddToExam={(questionId) => {
-              setPendingQuestionId(questionId);
-              setWorkspace("studio");
-            }}
-          />
-        )}
-        {workspace === "studio" && (
-          <ExamStudio
-            inspector={inspector}
-            subjects={subjects}
-            examId={exam?.id ?? null}
-            onExamChange={setExam}
-            pendingQuestionId={pendingQuestionId}
-            onPendingConsumed={() => setPendingQuestionId(null)}
-            compileNonce={compileNonce}
-            exportNonce={exportNonce}
-          />
-        )}
-        {workspace === "history" && (
-          <ExamHistory
-            inspector={inspector}
-            search={search}
-            onOpenStudio={(next) => {
-              setExam(next);
-              setWorkspace("studio");
-            }}
-            onNewExam={() => {
-              setExam(null);
-              setWorkspace("studio");
-            }}
-          />
-        )}
+          {workspace === "import" && (
+            <ImportReview
+              queue={queue}
+              search={search}
+              selected={selected}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              inspector={inspector}
+              subjects={subjects}
+              onSaved={refresh}
+              onImport={() => void beginImport()}
+              dragging={dragging}
+            />
+          )}
+          {workspace === "bank" && (
+            <QuestionBank
+              search={search}
+              inspector={inspector}
+              subjects={subjects}
+              units={units}
+              onGoImport={() => setWorkspace("import")}
+              onChanged={refresh}
+              onAddToExam={(questionId) => {
+                setPendingQuestionId(questionId);
+                setWorkspace("studio");
+              }}
+            />
+          )}
+          {workspace === "studio" && (
+            <ExamStudio
+              inspector={inspector}
+              subjects={subjects}
+              examId={exam?.id ?? null}
+              onExamChange={setExam}
+              pendingQuestionId={pendingQuestionId}
+              onPendingConsumed={() => setPendingQuestionId(null)}
+              compileNonce={compileNonce}
+              exportNonce={exportNonce}
+            />
+          )}
+          {workspace === "history" && (
+            <ExamHistory
+              inspector={inspector}
+              search={search}
+              onOpenStudio={(next) => {
+                setExam(next);
+                setWorkspace("studio");
+              }}
+              onNewExam={() => {
+                setExam(null);
+                setWorkspace("studio");
+              }}
+            />
+          )}
         </div>
       </div>
       {onboarding && !onboarding.complete && (
@@ -603,14 +711,9 @@ function PrimaryWindow() {
           onDone={(next) => {
             setOnboarding(next);
             setSampleMode(next.adapter_mode === "mock");
+            void refresh();
           }}
           onState={(next) => setOnboarding(next)}
-          onImportPath={(path) => {
-            void startImport(path).then((handle) => {
-              setPanelOpen(true);
-              return waitForTask(handle.taskId).then(() => refresh());
-            });
-          }}
         />
       )}
       {duplicate && (
@@ -647,6 +750,16 @@ function PrimaryWindow() {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={!!pendingDelete}
+        title="删除这道题？"
+        message={pendingDelete?.message ?? ""}
+        confirmLabel="确认删除"
+        busy={deleting}
+        busyLabel="正在删除…"
+        onConfirm={() => void confirmDeleteSelected()}
+        onCancel={() => setPendingDelete(null)}
+      />
       {repairChange && <RepairChangeSheet change={repairChange} onClose={() => setRepairChange(null)} />}
       {helpOpen && (
         <div className="wizard-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-title">
@@ -659,7 +772,8 @@ function PrimaryWindow() {
               <li>⌘F 在当前页查找</li>
               <li>⌘N 新建试卷</li>
               <li>⌘R 生成预览</li>
-              <li>⌘, 设置…</li>
+              <li>⌘Z 撤销删除</li>
+              <li>⌘, 设置与配置向导…</li>
             </ul>
             <div className="wizard-actions">
               <button className="btn-prominent" type="button" onClick={() => setHelpOpen(false)}>

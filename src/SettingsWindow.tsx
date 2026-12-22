@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   engineAvailability,
@@ -83,7 +84,6 @@ export function SettingsWindow() {
     if (!inTauri()) return;
     setCheckingAll(true);
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
       setLights(await invoke<LightItem[]>("check_services"));
     } catch (err) {
       setError(String(err));
