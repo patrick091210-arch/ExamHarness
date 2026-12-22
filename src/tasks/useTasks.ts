@@ -9,6 +9,8 @@ export type TaskView = {
   activity: string[];
   /** Displayed percent. It only moves toward the last real reported value. */
   shownPct: number;
+  /** Wall-clock time of the last accepted event, used to pick the current task. */
+  updatedAt: number;
 };
 
 /**
@@ -33,6 +35,7 @@ export function useTasks() {
               latest: snap.latest,
               activity: snap.activity,
               shownPct: snap.latest.progressPct,
+              updatedAt: Date.now(),
             };
           }
           return next;
@@ -57,6 +60,7 @@ export function useTasks() {
             latest: payload,
             activity,
             shownPct: prior ? Math.min(prior.shownPct, payload.progressPct) : payload.progressPct,
+            updatedAt: Date.now(),
           },
         };
       });

@@ -5,7 +5,9 @@ use crate::models::ParsedDocument;
 use reqwest::blocking::{multipart, Client};
 use serde_json::{json, Value};
 use std::fs::{self, File};
-use std::io::{copy, Cursor};
+use std::io::{copy, Cursor, Read};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -34,6 +36,24 @@ impl MinerUParser for CloudMinerU {
     ) -> AppResult<ParsedDocument> {
         parse_cloud_v4_with(&self.endpoint, &self.token, source, work_dir, on_tick, cancel)
     }
+    fn parse_file_with_wait(
+        &self,
+        source: &Path,
+        work_dir: &Path,
+        on_tick: &mut dyn FnMut(super::ParseTick),
+        cancel: &dyn Fn() -> bool,
+        wait_more: &dyn Fn() -> bool,
+    ) -> AppResult<ParsedDocument> {
+        parse_cloud_v4_with_wait(
+            &self.endpoint,
+            &self.token,
+            source,
+            work_dir,
+            on_tick,
+            cancel,
+            wait_more,
+        )
+    }
 }
 
 impl MinerUParser for CustomMinerU {
@@ -52,18 +72,29 @@ impl MinerUParser for CustomMinerU {
         on_tick: &mut dyn FnMut(super::ParseTick),
         cancel: &dyn Fn() -> bool,
     ) -> AppResult<ParsedDocument> {
+        self.parse_file_with_wait(source, work_dir, on_tick, cancel, &|| false)
+    }
+    fn parse_file_with_wait(
+        &self,
+        source: &Path,
+        work_dir: &Path,
+        on_tick: &mut dyn FnMut(super::ParseTick),
+        cancel: &dyn Fn() -> bool,
+        wait_more: &dyn Fn() -> bool,
+    ) -> AppResult<ParsedDocument> {
         let endpoint = self.endpoint.trim_end_matches('/');
         if endpoint.contains("mineru.net") || endpoint.contains("/api/v4") {
             let token = self.token.clone().unwrap_or_default();
-            return parse_cloud_v4_with(endpoint, &token, source, work_dir, on_tick, cancel);
+            return parse_cloud_v4_with_wait(
+                endpoint, &token, source, work_dir, on_tick, cancel, wait_more,
+            );
         }
         if cancel() {
             return Err(AppError::Cancelled);
         }
         on_tick(super::ParseTick {
             state: "running".into(),
-            extracted_pages: None,
-            total_pages: None,
+            ..super::ParseTick::default()
         });
         self.parse_file(source, work_dir)
     }
@@ -85,6 +116,26 @@ pub fn parse_cloud_v4_with(
     work_dir: &Path,
     on_tick: &mut dyn FnMut(super::ParseTick),
     cancel: &dyn Fn() -> bool,
+) -> AppResult<ParsedDocument> {
+    parse_cloud_v4_with_wait(endpoint, token, source, work_dir, on_tick, cancel, &|| false)
+}
+
+pub fn mineru_timeout() -> Duration {
+    std::env::var("APFORGE_MINERU_TIMEOUT_SEC")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(Duration::from_secs)
+        .unwrap_or(Duration::from_secs(300))
+}
+
+pub fn parse_cloud_v4_with_wait(
+    endpoint: &str,
+    token: &str,
+    source: &Path,
+    work_dir: &Path,
+    on_tick: &mut dyn FnMut(super::ParseTick),
+    cancel: &dyn Fn() -> bool,
+    wait_more: &dyn Fn() -> bool,
 ) -> AppResult<ParsedDocument> {
     if token.trim().is_empty() {
         return Err(AppError::msg(
@@ -125,12 +176,89 @@ pub fn parse_cloud_v4_with(
         .and_then(|v| v.as_str())
         .ok_or_else(|| AppError::msg("MinerU response was missing a file upload URL."))?;
     let bytes = fs::read(source)?;
-    ensure_success(client.put(upload_url).body(bytes).send()?)?;
+    upload_with_progress(&client, upload_url, &bytes, on_tick, cancel)?;
 
-    let zip_url = poll_batch(&client, &base, token, batch_id, file_name, on_tick, cancel)?;
+    let zip_url = poll_batch(
+        &client,
+        &base,
+        token,
+        batch_id,
+        file_name,
+        on_tick,
+        cancel,
+        wait_more,
+    )?;
     let zip_bytes = ensure_success(client.get(&zip_url).send()?)?.bytes()?;
     extract_zip_bytes(&zip_bytes, work_dir)?;
     load_parsed(work_dir)
+}
+
+struct ProgressReader {
+    inner: Cursor<Vec<u8>>,
+    sent: Arc<AtomicU64>,
+}
+
+impl Read for ProgressReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.sent.fetch_add(n as u64, Ordering::SeqCst);
+        Ok(n)
+    }
+}
+
+fn upload_with_progress(
+    client: &Client,
+    upload_url: &str,
+    bytes: &[u8],
+    on_tick: &mut dyn FnMut(super::ParseTick),
+    cancel: &dyn Fn() -> bool,
+) -> AppResult<()> {
+    let total = bytes.len() as u64;
+    let sent = Arc::new(AtomicU64::new(0));
+    let reader = ProgressReader {
+        inner: Cursor::new(bytes.to_vec()),
+        sent: sent.clone(),
+    };
+    let url = upload_url.to_string();
+    let client = client.clone();
+    let handle = thread::spawn(move || {
+        client
+            .put(url)
+            .header("Content-Length", total.to_string())
+            .body(reqwest::blocking::Body::sized(reader, total))
+            .send()
+    });
+    let mut last = 0u64;
+    loop {
+        if cancel() {
+            return Err(AppError::Cancelled);
+        }
+        let now = sent.load(Ordering::SeqCst);
+        if now != last {
+            last = now;
+            on_tick(super::ParseTick {
+                state: "uploading".into(),
+                uploaded_bytes: Some(now),
+                total_bytes: Some(total.max(1)),
+                ..super::ParseTick::default()
+            });
+        }
+        if handle.is_finished() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(80));
+    }
+    let response = handle
+        .join()
+        .map_err(|_| AppError::msg("The upload thread stopped unexpectedly."))??;
+    ensure_success(response)?;
+    on_tick(super::ParseTick {
+        state: "uploading".into(),
+        uploaded_bytes: Some(total),
+        total_bytes: Some(total.max(1)),
+        ..super::ParseTick::default()
+    });
+    Ok(())
 }
 
 fn poll_batch(
@@ -141,9 +269,14 @@ fn poll_batch(
     file_name: &str,
     on_tick: &mut dyn FnMut(super::ParseTick),
     cancel: &dyn Fn() -> bool,
+    wait_more: &dyn Fn() -> bool,
 ) -> AppResult<String> {
-    let deadline = Instant::now() + Duration::from_secs(300);
+    let timeout = mineru_timeout();
+    let mut deadline = Instant::now() + timeout;
     let started = Instant::now();
+    let mut last_pages: Option<(Option<u32>, Option<u32>, String)> = None;
+    let mut last_change = Instant::now();
+    let mut stall_noted = false;
     loop {
         if cancel() {
             return Err(AppError::Cancelled);
@@ -169,17 +302,34 @@ fn poll_batch(
                 .unwrap_or("")
                 .to_lowercase();
             let progress = entry.get("extract_progress");
+            let extracted_pages = progress
+                .and_then(|p| p.get("extracted_pages"))
+                .and_then(|v| v.as_u64())
+                .map(|v| v as u32);
+            let total_pages = progress
+                .and_then(|p| p.get("total_pages"))
+                .and_then(|v| v.as_u64())
+                .map(|v| v as u32);
+            let snapshot = (extracted_pages, total_pages, state.clone());
+            if last_pages.as_ref() != Some(&snapshot) {
+                last_pages = Some(snapshot);
+                last_change = Instant::now();
+                stall_noted = false;
+            }
+            let stalled = last_change.elapsed() >= Duration::from_secs(30);
             on_tick(super::ParseTick {
-                state: state.clone(),
-                extracted_pages: progress
-                    .and_then(|p| p.get("extracted_pages"))
-                    .and_then(|v| v.as_u64())
-                    .map(|v| v as u32),
-                total_pages: progress
-                    .and_then(|p| p.get("total_pages"))
-                    .and_then(|v| v.as_u64())
-                    .map(|v| v as u32),
+                state: if stalled {
+                    "stalled".into()
+                } else {
+                    state.clone()
+                },
+                extracted_pages,
+                total_pages,
+                ..super::ParseTick::default()
             });
+            if stalled && !stall_noted {
+                stall_noted = true;
+            }
             if state == "done" {
                 return entry
                     .get("full_zip_url")
@@ -198,9 +348,25 @@ fn poll_batch(
             }
         }
         if Instant::now() > deadline {
-            return Err(AppError::msg(
-                "MinerU is still running after five minutes. Try again, or use a local endpoint.",
-            ));
+            on_tick(super::ParseTick {
+                state: "timeout".into(),
+                ..super::ParseTick::default()
+            });
+            loop {
+                if cancel() {
+                    return Err(AppError::Cancelled);
+                }
+                if wait_more() {
+                    deadline = Instant::now() + timeout;
+                    on_tick(super::ParseTick {
+                        state: "pending".into(),
+                        ..super::ParseTick::default()
+                    });
+                    break;
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+            continue;
         }
         // Poll every 2 s for the first 30 s, then every 5 s. Sleep in short
         // slices so a cancel is noticed within a quarter second.

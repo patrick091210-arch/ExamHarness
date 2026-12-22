@@ -43,6 +43,7 @@ impl QuestionSplitter for LiveSplitter {
             } else {
                 super::chunk::slice_pages(document, *start, *end)
             };
+            on_chunk(i as u32, total, found);
             let part = self.split_one(&piece)?;
             found += part.questions.len() as u32;
             parts.push(part);

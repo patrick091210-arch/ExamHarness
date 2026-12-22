@@ -272,7 +272,7 @@ fn retrieve_candidates(
     }
     if cards.is_empty() {
         return Err(AppError::msg(
-            "No approved questions match this blueprint. Import and approve items, or loosen the filters.",
+            "题库里没有符合这份要求的已入库题目。先核对并入库，或放宽单元和难度。",
         ));
     }
     Ok(cards)

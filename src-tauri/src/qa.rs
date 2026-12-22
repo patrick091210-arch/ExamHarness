@@ -16,8 +16,11 @@ pub fn run_qa(lib: &Library, exam: &ExamRecord) -> AppResult<QaReport> {
     check_choices(exam, &mut issues);
     check_answers(exam, &mut issues);
     Ok(QaReport {
-        // D10: a choice-count mismatch is a review warning, not a typesetting block.
-        ok: issues.iter().all(|issue| issue.code == "choices"),
+        // D10: a choice-count mismatch is a review warning. Broken formulas are
+        // also left for the compile repair loop instead of blocking typesetting.
+        ok: issues
+            .iter()
+            .all(|issue| issue.code == "choices" || issue.code == "latex-syntax"),
         issues,
     })
 }

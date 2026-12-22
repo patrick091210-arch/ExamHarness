@@ -69,12 +69,12 @@ body,
 #root {
   margin: 0;
   height: 100%;
-  overflow: hidden;
+  overflow: auto;
   background: transparent;
   color: var(--label);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
   font-size: 13px;
-  line-height: 16px;
+  line-height: 1.35;
 }
 
 button,
@@ -116,8 +116,19 @@ textarea:focus-visible,
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .sidebar {
+  .sidebar,
+  .task-overlay,
+  .wizard-backdrop {
     background: var(--bg-window);
+  }
+}
+
+@media (prefers-contrast: more) {
+  .btn,
+  .btn-prominent,
+  .queue-row,
+  .launch-card {
+    border-color: var(--separator);
   }
 }
 

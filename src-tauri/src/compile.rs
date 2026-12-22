@@ -25,6 +25,35 @@ pub struct CompileControl<'a> {
     pub on_tick: &'a mut dyn FnMut(CompileTick),
 }
 
+static LAST_COMPILE: std::sync::Mutex<Option<CompileOutcome>> = std::sync::Mutex::new(None);
+
+pub fn latest_compile_outcome(lib: &Library, exam_id: i64) -> AppResult<CompileOutcome> {
+    if let Some(last) = LAST_COMPILE.lock().unwrap().clone() {
+        if last.exam.id == exam_id {
+            let mut last = last;
+            last.exam = lib.load_exam(exam_id)?;
+            return Ok(last);
+        }
+    }
+    let exam = lib.load_exam(exam_id)?;
+    let qa = run_qa(lib, &exam)?;
+    let student = lib
+        .latest_compile(exam_id, "student")?
+        .ok_or_else(|| AppError::msg("还没有生成预览。"))?;
+    let teacher = lib
+        .latest_compile(exam_id, "teacher")?
+        .ok_or_else(|| AppError::msg("还没有生成预览。"))?;
+    Ok(CompileOutcome {
+        exam,
+        qa,
+        student,
+        teacher,
+        engine: detect_engine_for(lib).unwrap_or_else(|_| "tectonic".into()),
+        repair_attempts: 0,
+        repaired_notes: Vec::new(),
+    })
+}
+
 pub fn compile_exam(
     lib: &Library,
     secrets: &dyn SecretStore,
@@ -69,9 +98,30 @@ pub fn compile_exam_with(
         .and_then(|v| v.parse().ok())
         .unwrap_or(120);
     let mut repair_attempts = 0;
-    let student = compile_variant(lib, secrets, &exam, "student", &engine, timeout, &mut repair_attempts, control)?;
+    let mut repaired_notes = Vec::new();
+    let student = compile_variant(
+        lib,
+        secrets,
+        &exam,
+        "student",
+        &engine,
+        timeout,
+        &mut repair_attempts,
+        &mut repaired_notes,
+        control,
+    )?;
     exam = lib.load_exam(exam_id)?;
-    let teacher = compile_variant(lib, secrets, &exam, "teacher", &engine, timeout, &mut repair_attempts, control)?;
+    let teacher = compile_variant(
+        lib,
+        secrets,
+        &exam,
+        "teacher",
+        &engine,
+        timeout,
+        &mut repair_attempts,
+        &mut repaired_notes,
+        control,
+    )?;
 
     let failed = student.tectonic_status != "succeeded" || teacher.tectonic_status != "succeeded";
     let failing = student
@@ -82,14 +132,17 @@ pub fn compile_exam_with(
         if failed { "draft" } else { "compiled" },
         failing,
     )?;
-    Ok(CompileOutcome {
+    let outcome = CompileOutcome {
         exam: lib.load_exam(exam_id)?,
         qa,
         student,
         teacher,
         engine,
         repair_attempts,
-    })
+        repaired_notes,
+    };
+    *LAST_COMPILE.lock().unwrap() = Some(outcome.clone());
+    Ok(outcome)
 }
 
 fn compile_variant(
@@ -100,6 +153,7 @@ fn compile_variant(
     engine: &str,
     timeout_sec: u64,
     repair_attempts: &mut i64,
+    repaired_notes: &mut Vec<crate::models::RepairNote>,
     control: &mut CompileControl<'_>,
 ) -> AppResult<CompileRecord> {
     let rendered = render_exam(lib, exam)?;
@@ -188,12 +242,18 @@ fn compile_variant(
         let composer = build_composer(lib, secrets)?;
         // The repair request cannot be interrupted mid-flight; its result is
         // discarded if the task was cancelled while it ran.
+        let before = source.clone();
         let repaired = composer.repair(&source, &last_log);
         if (control.cancel)() {
             restore_preview(&dest, &previous);
             return Err(AppError::Cancelled);
         }
         source = repaired?;
+        repaired_notes.push(crate::models::RepairNote {
+            question_number: qn,
+            before: excerpt_change(&before),
+            after: excerpt_change(&source),
+        });
     }
     restore_preview(&dest, &previous);
     let failing = failing_question_from_log(&last_log, exam);
@@ -355,8 +415,28 @@ fn restore_preview(dest: &Path, previous: &Path) {
     }
 }
 
+fn excerpt_change(source: &str) -> String {
+    source
+        .lines()
+        .find(|line| line.contains("dfrac") || line.contains("frac") || line.contains("frac"))
+        .unwrap_or_else(|| source.lines().find(|line| line.contains('$')).unwrap_or(""))
+        .chars()
+        .take(160)
+        .collect()
+}
+
 fn question_number_from_log(log: &str, exam: &ExamRecord) -> Option<usize> {
-    exam.items.iter().position(|item| log.contains(&format!("QID:{}", item.question_id))).map(|i| i + 1)
+    if let Some(index) = exam
+        .items
+        .iter()
+        .position(|item| log.contains(&format!("QID:{}", item.question_id)))
+    {
+        return Some(index + 1);
+    }
+    exam.items.iter().position(|item| {
+        let stem = item.question.stem_md.as_str();
+        stem.matches('{').count() != stem.matches('}').count() || stem.matches('$').count() % 2 == 1
+    }).map(|index| index + 1)
 }
 
 fn run_engine(engine: &str, work_dir: &Path, tex_path: &Path, timeout_sec: u64) -> Result<String, String> {

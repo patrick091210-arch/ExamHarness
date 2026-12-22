@@ -104,10 +104,10 @@ pub fn classify(err: &AppError, service_hint: Option<&str>) -> RecoverableError 
                 action("choose_file", "换个文件"),
                 None,
             )
-        } else if lower.contains("five minutes") || lower.contains("still running") {
+        } else if lower.contains("still running") || lower.contains("five minutes") {
             (
                 "mineru.timeout",
-                "识别服务排队较久，已经等了 5 分钟。".into(),
+                "识别服务排队较久。".into(),
                 action("wait_more", "继续等待"),
                 Some(action("retry", "稍后重试")),
             )
@@ -132,7 +132,17 @@ pub fn classify(err: &AppError, service_hint: Option<&str>) -> RecoverableError 
                 action("edit_question", "查看问题"),
                 None,
             )
-        } else if lower.contains("tectonic") || lower.contains("tex engine") {
+        } else if lower.contains("could not compile") {
+            (
+                "compile.failed",
+                "试卷排版没有成功。出错的题目已标出，可以修改后再生成预览。".into(),
+                action("retry", "重试"),
+                None,
+            )
+        } else if lower.contains("tectonic is not available")
+            || lower.contains("no tex engine")
+            || lower.contains("tex engine")
+        {
             (
                 "compile.engine",
                 "高精度排版组件不可用，请重新安装 APForge。".into(),
@@ -156,10 +166,21 @@ pub fn classify(err: &AppError, service_hint: Option<&str>) -> RecoverableError 
 }
 
 fn local_service(lower: &str, hint: Option<&str>) -> (&'static str, &'static str) {
-    if lower.contains(":1234") || hint == Some("lmstudio") {
+    if lower.contains(":1234")
+        || lower.contains("chat/completions")
+        || lower.contains("/v1/models")
+        || lower.contains("/v1/embeddings")
+        || hint == Some("lmstudio")
+    {
         ("LM Studio ", "打开 LM Studio 并加载模型后再试。")
     } else if lower.contains(":11434") || hint == Some("ollama") {
         ("Ollama ", "打开 Ollama 应用后再试。")
+    } else if hint == Some("mineru")
+        || lower.contains("file-urls")
+        || lower.contains("extract-results")
+        || lower.contains("mineru")
+    {
+        ("文档识别服务", "请确认识别服务已启动、地址正确。")
     } else {
         ("服务 ", "请确认服务已启动、地址正确。")
     }

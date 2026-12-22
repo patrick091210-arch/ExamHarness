@@ -247,6 +247,7 @@ export type CompileOutcome = {
   teacher: CompileRecord;
   engine: string;
   repair_attempts: number;
+  repaired_notes?: { question_number: number | null; before: string; after: string }[];
 };
 
 export type ExportOutcome = {

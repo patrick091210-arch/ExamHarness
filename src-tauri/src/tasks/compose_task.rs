@@ -68,26 +68,9 @@ pub fn run_compose_task(
         }
         ctx.begin_stage(5, "done", "完成", 95.0, 5.0, "试卷已生成");
         Ok(TaskSummary {
-            headline: format!("试卷已生成 · {} 道题", outcome.exam.items.len()),
-            stats: {
-                let mut stats = vec![TaskStat {
-                    label: "自动修复".into(),
-                    value: outcome.repair_attempts.to_string(),
-                    tone: None,
-                }];
-                for note in &repairs {
-                    stats.push(TaskStat {
-                        label: "修复".into(),
-                        value: note.clone(),
-                        tone: Some("review".into()),
-                    });
-                }
-                stats
-            },
-            next_actions: vec![
-                action("export_student", "导出学生卷"),
-                action("export_teacher", "导出解析卷"),
-            ],
+            headline: repair_headline(&outcome),
+            stats: repair_stats(&outcome, &repairs),
+            next_actions: repair_actions(&outcome),
         })
     })();
     finish(&mut ctx, result);
@@ -159,6 +142,112 @@ pub fn run_export_task(
         })
     })();
     finish(&mut ctx, result);
+}
+
+pub fn run_compile_task(
+    root: PathBuf,
+    secrets: Arc<dyn SecretStore>,
+    exam_id: i64,
+    registry: Arc<TaskRegistry>,
+    task_id: String,
+) {
+    let cancel = registry
+        .cancel_token(&task_id)
+        .unwrap_or_else(|| registry.register(&task_id));
+    let mut ctx = TaskContext::new(task_id, TaskType::ExamCompose, 6, cancel, registry);
+    let result = (|| -> AppResult<TaskSummary> {
+        let lib = open_task_library(&root)?;
+        ctx.checkpoint()?;
+        ctx.begin_stage(4, "typeset", "生成高清 PDF 试卷", 50.0, 45.0, "正在排版学生卷");
+        ctx.heartbeat("正在排版，请稍候");
+        let cancel_flag = ctx.cancel.clone();
+        let ctx_ptr = &mut ctx as *mut TaskContext;
+        let repairs: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
+        let outcome = {
+            let cancel = || cancel_flag.is_cancelled();
+            let mut on_tick = |tick: crate::compile::CompileTick| {
+                let ctx = unsafe { &mut *ctx_ptr };
+                if tick.repair {
+                    repairs.borrow_mut().push(tick.message.clone());
+                    ctx.retrying(tick.attempt, 3, &tick.message);
+                } else {
+                    ctx.heartbeat(&tick.message);
+                }
+            };
+            let mut control = crate::compile::CompileControl {
+                cancel: &cancel,
+                on_tick: &mut on_tick,
+            };
+            crate::compile::compile_exam_with(&lib, secrets.as_ref(), exam_id, &mut control)?
+        };
+        let repairs = repairs.into_inner();
+        if outcome.student.tectonic_status != "succeeded" {
+            return Err(AppError::msg(
+                "Tectonic could not compile this exam. The log names the first error.",
+            ));
+        }
+        ctx.begin_stage(5, "done", "完成", 95.0, 5.0, "试卷已生成");
+        Ok(TaskSummary {
+            headline: repair_headline(&outcome),
+            stats: repair_stats(&outcome, &repairs),
+            next_actions: repair_actions(&outcome),
+        })
+    })();
+    finish(&mut ctx, result);
+}
+
+fn repair_headline(outcome: &crate::models::CompileOutcome) -> String {
+    if let Some(note) = outcome.repaired_notes.first() {
+        if let Some(n) = note.question_number {
+            return format!("自动修复了第 {n} 题");
+        }
+        return "已自动修复排版问题".into();
+    }
+    format!("试卷已生成 · {} 道题", outcome.exam.items.len())
+}
+
+fn repair_stats(outcome: &crate::models::CompileOutcome, repairs: &[String]) -> Vec<TaskStat> {
+    let mut stats = vec![TaskStat {
+        label: "自动修复".into(),
+        value: outcome.repair_attempts.to_string(),
+        tone: None,
+    }];
+    for note in &outcome.repaired_notes {
+        stats.push(TaskStat {
+            label: "修复".into(),
+            value: match note.question_number {
+                Some(n) => format!("第 {n} 题"),
+                None => "公式".into(),
+            },
+            tone: Some("review".into()),
+        });
+    }
+    for note in repairs {
+        stats.push(TaskStat {
+            label: "过程".into(),
+            value: note.clone(),
+            tone: Some("review".into()),
+        });
+    }
+    stats
+}
+
+fn repair_actions(outcome: &crate::models::CompileOutcome) -> Vec<crate::tasks::SuggestedAction> {
+    let mut actions = Vec::new();
+    if let Some(note) = outcome.repaired_notes.first() {
+        actions.push(super::errors::action_with(
+            "view_change",
+            "查看改动",
+            serde_json::json!({
+                "questionNumber": note.question_number,
+                "before": note.before,
+                "after": note.after,
+            }),
+        ));
+    }
+    actions.push(action("export_student", "导出学生卷"));
+    actions.push(action("export_teacher", "导出解析卷"));
+    actions
 }
 
 fn finish(ctx: &mut TaskContext, result: AppResult<TaskSummary>) {

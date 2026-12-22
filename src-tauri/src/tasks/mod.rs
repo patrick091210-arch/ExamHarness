@@ -104,6 +104,11 @@ mod tests {
         let rec = errors::classify(&err, None);
         assert!(rec.friendly_message.contains("LM Studio"));
         assert_eq!(rec.suggested_action.id, "recheck");
+        let chat = AppError::msg(
+            "error sending request for url (http://127.0.0.1:1234/v1/chat/completions)",
+        );
+        let rec = errors::classify(&chat, None);
+        assert!(rec.friendly_message.contains("LM Studio"));
     }
 
     #[test]

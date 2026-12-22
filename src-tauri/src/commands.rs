@@ -499,12 +499,31 @@ pub async fn qa_exam(app: AppHandle, exam_id: i64) -> Result<QaReport, String> {
 #[tauri::command]
 pub async fn compile_exam(app: AppHandle, exam_id: i64) -> Result<CompileOutcome, String> {
     spawn_cmd(app, move |state| {
-        let lib = state.lib.lock().map_err(|_| "Library is busy.".to_string())?;
+        // Independent connection: compiling must not freeze search or review (P01).
+        let lib = Library::open(&state.library_root).map_err(|e| e.to_string())?;
         let mut outcome = run_compile(&lib, &state.secrets, exam_id).map_err(|e| e.to_string())?;
         attach_exam_images(&lib, &mut outcome.exam);
         Ok(outcome)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn compile_outcome(app: AppHandle, exam_id: i64) -> Result<CompileOutcome, String> {
+    spawn_cmd(app, move |state| {
+        let lib = Library::open(&state.library_root).map_err(|e| e.to_string())?;
+        let mut outcome = crate::compile::latest_compile_outcome(&lib, exam_id).map_err(|e| e.to_string())?;
+        attach_exam_images(&lib, &mut outcome.exam);
+        Ok(outcome)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn start_compile(app: AppHandle, exam_id: i64) -> crate::tasks::TaskHandle {
+    spawn_task(&app, "cpl", crate::tasks::TaskType::ExamCompose, move |root, secrets, registry, id| {
+        crate::tasks::compose_task::run_compile_task(root, secrets, exam_id, registry, id);
+    })
 }
 
 #[tauri::command]
@@ -614,6 +633,11 @@ pub fn list_tasks(app: AppHandle) -> Vec<crate::tasks::TaskSnapshot> {
 #[tauri::command]
 pub fn cancel_task(app: AppHandle, task_id: String) -> bool {
     app.state::<AppState>().tasks.cancel(&task_id)
+}
+
+#[tauri::command]
+pub fn continue_wait(app: AppHandle, task_id: String) -> bool {
+    app.state::<AppState>().tasks.request_wait_more(&task_id)
 }
 
 #[tauri::command]

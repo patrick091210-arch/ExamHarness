@@ -17,7 +17,8 @@ pub struct ServiceLight {
 
 pub fn check_services(lib: &Library, secrets: &dyn SecretStore) -> AppResult<Vec<ServiceLight>> {
     let settings = load_settings(lib, secrets)?;
-    if settings.adapter_mode == "mock" {
+    let keys_saved = settings.mineru_key_saved && settings.llm_key_saved;
+    if settings.adapter_mode == "mock" && !keys_saved {
         return Ok(vec![
             light("mineru", "green", "示例模式：文档识别使用内置样题。", "none"),
             light("llm", "green", "示例模式：不需要 AI 模型。", "none"),

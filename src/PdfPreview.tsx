@@ -79,7 +79,7 @@ export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: 
   if (!dataUrl) {
     return (
       <div className="pdf-empty">
-        <p>Compile a preview to see the typeset exam page.</p>
+        <p>生成预览后，这里会显示排好的试卷页。</p>
       </div>
     );
   }

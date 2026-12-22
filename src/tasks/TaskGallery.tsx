@@ -23,6 +23,7 @@ function event(partial: Partial<TaskProgressEvent> & { status: TaskStatus; stage
     latest,
     activity: ["第 9 页：找到 2 张图表", "第 8 页识别完成", "识别服务开始处理（共 18 页）"],
     shownPct: latest.progressPct,
+    updatedAt: 0,
   };
 }
 

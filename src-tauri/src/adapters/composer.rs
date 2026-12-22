@@ -186,7 +186,7 @@ pub fn mock_select(
 
     if selected.is_empty() {
         return Err(AppError::msg(
-            "No approved questions match this blueprint. Import and approve items, or loosen the filters.",
+            "题库里没有符合这份要求的已入库题目。先核对并入库，或放宽单元和难度。",
         ));
     }
 
@@ -314,6 +314,10 @@ pub fn mock_repair(source: &str) -> String {
         "\\includegraphics{",
         "\\includegraphics[width=0.85\\textwidth,keepaspectratio]{",
     );
+    // A missing closing brace on \dfrac is a common sample break.
+    if out.contains("\\dfrac{1}{2") && !out.contains("\\dfrac{1}{2}") {
+        out = out.replace("\\dfrac{1}{2", "\\dfrac{1}{2}");
+    }
     out
 }
 

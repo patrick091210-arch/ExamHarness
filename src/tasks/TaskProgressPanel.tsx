@@ -194,7 +194,7 @@ export function TaskProgressPanel({
               {action.label}
             </button>
           ))}
-        {terminal ? (
+        {terminal && latest.recoverableError?.suggestedAction.id !== "wait_more" ? (
           <button className="btn" type="button" onClick={onClose}>
             关闭
           </button>

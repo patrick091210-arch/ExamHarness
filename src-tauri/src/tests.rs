@@ -662,6 +662,7 @@ fn mock_fixture_path_does_not_contain_build_checkout() {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "macOS Keychain can show a SecurityAgent prompt that blocks unattended cargo test"]
 fn macos_keychain_roundtrip() {
     use crate::keychain::OsKeychain;
     let store = OsKeychain;

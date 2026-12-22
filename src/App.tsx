@@ -11,6 +11,8 @@ import {
   saveUiState,
   startImport,
   waitForTask,
+  continueWait,
+  openSettingsWindow,
   restoreDeleted,
   previewDeleteQuestion,
   deleteQuestion,
@@ -96,6 +98,11 @@ function PrimaryWindow() {
   const [exportNonce, setExportNonce] = useState(0);
   const { tasks, cancel } = useTasks();
   const [panelOpen, setPanelOpen] = useState(false);
+  useEffect(() => {
+    const open = () => setPanelOpen(true);
+    window.addEventListener("apforge-task-open", open);
+    return () => window.removeEventListener("apforge-task-open", open);
+  }, []);
   const undoRef = useRef<import("./api").DeleteUndo | null>(null);
   useEffect(() => {
     const onUndo = (event: Event) => {
@@ -116,10 +123,44 @@ function PrimaryWindow() {
       window.removeEventListener("keydown", onKey);
     };
   }, []);
+  const [dismissedTasks, setDismissedTasks] = useState<string[]>([]);
+  const [uiZoom, setUiZoom] = useState(() => {
+    const stored = Number(localStorage.getItem("ui-zoom") || "1");
+    return Number.isFinite(stored) ? Math.min(2, Math.max(1, stored)) : 1;
+  });
+  useEffect(() => {
+    document.documentElement.style.zoom = String(uiZoom);
+    localStorage.setItem("ui-zoom", String(uiZoom));
+  }, [uiZoom]);
+  useEffect(() => {
+    const onZoom = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey)) return;
+      if (event.key === "=" || event.key === "+") {
+        event.preventDefault();
+        setUiZoom((value) => Math.min(2, Math.round((value + 0.25) * 100) / 100));
+      } else if (event.key === "-") {
+        event.preventDefault();
+        setUiZoom((value) => Math.max(1, Math.round((value - 0.25) * 100) / 100));
+      } else if (event.key === "0") {
+        event.preventDefault();
+        setUiZoom(1);
+      }
+    };
+    window.addEventListener("keydown", onZoom);
+    return () => window.removeEventListener("keydown", onZoom);
+  }, []);
   const taskViews = Object.values(tasks);
+  const newest = (views: typeof taskViews) =>
+    views.slice().sort((a, b) => b.updatedAt - a.updatedAt)[0];
   const focusTask =
-    taskViews.find((view) => !["completed", "failed", "cancelled"].includes(view.latest.status)) ??
-    taskViews.find((view) => view.latest.status === "failed" || view.latest.status === "completed");
+    newest(taskViews.filter((view) => !["completed", "failed", "cancelled"].includes(view.latest.status))) ??
+    newest(
+      taskViews.filter(
+        (view) =>
+          (view.latest.status === "failed" || view.latest.status === "completed") &&
+          !dismissedTasks.includes(view.latest.taskId),
+      ),
+    );
 
   const selected = useMemo(() => {
     for (const group of queue) {
@@ -159,6 +200,9 @@ function PrimaryWindow() {
     if (id === "approve" && selectedId) void approveSelected();
     if (id === "reveal_bank") setWorkspace("bank");
     if (id === "help") setHelpOpen(true);
+    if (id === "zoom_in") setUiZoom((value) => Math.min(2, Math.round((value + 0.25) * 100) / 100));
+    if (id === "zoom_out") setUiZoom((value) => Math.max(1, Math.round((value - 0.25) * 100) / 100));
+    if (id === "zoom_reset") setUiZoom(1);
     if (id === "new_exam") {
       setWorkspace("studio");
       setExam(null);
@@ -427,8 +471,55 @@ function PrimaryWindow() {
               view={focusTask}
               onCancel={() => void cancel(focusTask.latest.taskId)}
               onBackground={() => setPanelOpen(false)}
-              onAction={() => setPanelOpen(false)}
-              onClose={() => setPanelOpen(false)}
+              onAction={(action) => {
+                const taskId = focusTask.latest.taskId;
+                if (action.id === "wait_more") {
+                  void continueWait(taskId);
+                  return;
+                }
+                if (action.id === "recheck" || action.id === "retry") {
+                  setPanelOpen(false);
+                  void beginImport();
+                  return;
+                }
+                if (action.id === "open_settings" || action.id === "update_key") {
+                  void openSettingsWindow();
+                  return;
+                }
+                if (action.id === "start_review" || action.id === "approve_clean") {
+                  setPanelOpen(false);
+                  setWorkspace("import");
+                  void refresh();
+                  return;
+                }
+                if (action.id === "reveal_in_finder" || action.id === "open_file") {
+                  const path = focusTask.latest.summary?.stats.find((stat) => stat.label === "位置")?.value;
+                  if (path) {
+                    void import("@tauri-apps/plugin-opener").then(({ revealItemInDir }) => revealItemInDir(path));
+                  }
+                  return;
+                }
+                if (action.id === "export_student" || action.id === "export_teacher") {
+                  setPanelOpen(false);
+                  setWorkspace("studio");
+                  setExportNonce((n) => n + 1);
+                  return;
+                }
+                if (action.id === "view_change") {
+                  const before = String(action.payload?.before ?? "");
+                  const after = String(action.payload?.after ?? "");
+                  const n = action.payload?.questionNumber;
+                  window.alert(`第 ${n ?? "?"} 题\n改前：${before}\n改后：${after}`);
+                  return;
+                }
+                setPanelOpen(false);
+              }}
+              onClose={() => {
+                setDismissedTasks((ids) =>
+                  ids.includes(focusTask.latest.taskId) ? ids : [...ids, focusTask.latest.taskId],
+                );
+                setPanelOpen(false);
+              }}
             />
           </div>
         )}
@@ -496,6 +587,7 @@ function PrimaryWindow() {
             setOnboarding(next);
             setSampleMode(next.adapter_mode === "mock");
           }}
+          onState={(next) => setOnboarding(next)}
           onImportPath={(path) => {
             void startImport(path).then((handle) => {
               setPanelOpen(true);

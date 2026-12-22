@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { completeOnboarding, loadMockBank, pickImportFile } from "./api";
+import { useEffect, useState, type ReactNode } from "react";
+import { completeOnboarding, getOnboarding, loadMockBank, pickImportFile, setSecret } from "./api";
 import { copy } from "./copy/zh-Hans";
 import type { OnboardingState } from "./types";
 
@@ -9,15 +9,19 @@ export function FirstLaunch({
   state,
   onDone,
   onImportPath,
+  onState,
 }: {
   state: OnboardingState;
   onDone: (next: OnboardingState) => void;
   onImportPath: (path: string) => void;
+  onState?: (next: OnboardingState) => void;
 }) {
   const [lights, setLights] = useState<Light[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [advanced, setAdvanced] = useState(false);
+  const [mineruKey, setMineruKey] = useState("");
+  const [llmKey, setLlmKey] = useState("");
 
   async function refresh() {
     setBusy(true);
@@ -39,6 +43,23 @@ export function FirstLaunch({
   const mineru = lights.find((item) => item.service === "mineru");
   const llm = lights.find((item) => item.service === "llm");
   const liveReady = state.mineru_key_saved && state.llm_key_saved;
+
+  async function saveLaunchKeys() {
+    setBusy(true);
+    setError(null);
+    try {
+      if (mineruKey.trim()) await setSecret("mineru_api", mineruKey.trim());
+      if (llmKey.trim()) await setSecret("llm_api", llmKey.trim());
+      if (llmKey.trim()) await setSecret("embedding_api", llmKey.trim());
+      const next = await getOnboarding();
+      onState?.(next);
+      await refresh();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
   const ready = liveReady && mineru?.light === "green" && llm?.light === "green";
 
   async function finish(useMock: boolean) {
@@ -81,13 +102,37 @@ export function FirstLaunch({
             light={liveReady ? mineru : { service: "mineru", light: "red", friendly_message: "尚未连接文档识别服务。" }}
             onCheck={() => void refresh()}
             busy={busy}
-          />
+          >
+            {!state.mineru_key_saved && (
+              <label className="field">
+                识别服务密钥
+                <input
+                  type="password"
+                  value={mineruKey}
+                  onChange={(e) => setMineruKey(e.target.value)}
+                  autoComplete="off"
+                />
+              </label>
+            )}
+          </ServiceCard>
           <ServiceCard
             title="② AI 模型"
             light={liveReady ? llm : { service: "llm", light: "red", friendly_message: "尚未连接 AI 模型。" }}
             onCheck={() => void refresh()}
             busy={busy}
-          />
+          >
+            {!state.llm_key_saved && (
+              <label className="field">
+                AI 模型密钥
+                <input
+                  type="password"
+                  value={llmKey}
+                  onChange={(e) => setLlmKey(e.target.value)}
+                  autoComplete="off"
+                />
+              </label>
+            )}
+          </ServiceCard>
           <section className="launch-card">
             <h2>③ 导入第一份试卷</h2>
             <p className="muted">
@@ -98,6 +143,11 @@ export function FirstLaunch({
             </button>
           </section>
         </div>
+        {(!state.mineru_key_saved || !state.llm_key_saved) && (
+          <button className="btn" type="button" disabled={busy} onClick={() => void saveLaunchKeys()}>
+            保存密钥并检测
+          </button>
+        )}
         <button className="btn" type="button" onClick={() => setAdvanced((v) => !v)}>
           {advanced ? "收起高级选项" : "高级选项（服务地址、模型名称）"}
         </button>
@@ -125,11 +175,13 @@ function ServiceCard({
   light,
   onCheck,
   busy,
+  children,
 }: {
   title: string;
   light?: Light;
   onCheck: () => void;
   busy: boolean;
+  children?: ReactNode;
 }) {
   const mark = light?.light === "green" ? "●" : light?.light === "yellow" ? "▲" : "✕";
   const tone = light?.light === "green" ? "status-ok" : light?.light === "yellow" ? "status-review" : "status-error";
@@ -139,6 +191,7 @@ function ServiceCard({
       <p className={tone}>
         <span aria-hidden="true">{light ? mark : "○"}</span> {light?.friendly_message ?? "尚未检测"}
       </p>
+      {children}
       <button className="btn" type="button" onClick={onCheck} disabled={busy}>
         {copy.checkConnection}
       </button>
