@@ -1093,3 +1093,422 @@ fieldset.field input[type="radio"] {
 .source-split .field input {
   width: 100%;
 }
+
+/* ==========================================================================
+   Guided Setup Wizard, Flexible API Settings & Inline Progress Bars
+   ========================================================================== */
+
+.wizard.wizard-guided {
+  width: min(820px, calc(100% - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  padding: 24px;
+}
+
+.wizard-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.wizard-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.wizard-header h1 {
+  margin: 0 0 4px;
+  font-size: 19px;
+  line-height: 24px;
+  font-weight: 700;
+}
+
+.wizard-header p {
+  margin: 0;
+}
+
+.wizard-loading {
+  padding: 40px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  text-align: center;
+}
+
+.wizard-loading .inline-bar {
+  width: 240px;
+}
+
+.wizard-stepper {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--separator);
+  border-radius: 10px;
+  background: var(--bg-window);
+}
+
+.wizard-step {
+  min-width: 0;
+}
+
+.wizard-step-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--label-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wizard-step-btn:hover:not(:disabled) {
+  background: var(--bg-selected);
+}
+
+.wizard-step-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.wizard-step-current .wizard-step-btn {
+  background: var(--bg-content);
+  border-color: var(--separator);
+  color: var(--label);
+  font-weight: 700;
+}
+
+.wizard-step-done .wizard-step-btn {
+  color: var(--status-ok);
+}
+
+.wizard-step-dot {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--separator);
+  color: var(--label);
+}
+
+.wizard-step-current .wizard-step-dot {
+  background: var(--accent-fill);
+  color: var(--accent-on-fill);
+}
+
+.wizard-step-done .wizard-step-dot {
+  background: var(--status-ok);
+  color: #ffffff;
+}
+
+.wizard-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wizard-body h2 {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 700;
+  margin: 0 0 4px;
+}
+
+.wizard-body > p.muted {
+  margin: 0 0 12px;
+}
+
+.wizard-progress-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--separator);
+  border-radius: 8px;
+  background: var(--bg-window);
+}
+
+.wizard-progress-box p {
+  margin: 0;
+}
+
+.wizard-alert,
+.wizard-notice {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--separator);
+  background: var(--bg-window);
+}
+
+.wizard-alert {
+  border-color: color-mix(in srgb, var(--status-error) 45%, var(--separator));
+}
+
+.wizard-notice {
+  border-color: color-mix(in srgb, var(--status-ok) 45%, var(--separator));
+}
+
+.mode-card-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 4px 0 8px;
+}
+
+.mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  text-align: left;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1.5px solid var(--separator);
+  background: var(--bg-window);
+  cursor: pointer;
+  min-height: 136px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.mode-card:hover {
+  background: var(--bg-selected);
+}
+
+.mode-card-selected {
+  border-color: var(--accent-fill);
+  background: var(--bg-selected);
+}
+
+.mode-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.mode-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg-content);
+  border: 1px solid var(--separator);
+  color: var(--label-2);
+  white-space: nowrap;
+}
+
+.pill-ok {
+  color: var(--status-ok);
+  border-color: color-mix(in srgb, var(--status-ok) 45%, var(--separator));
+}
+
+.segmented-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.btn-selected {
+  background: var(--bg-selected);
+  border-color: var(--accent-fill);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.input-with-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.input-with-btn input {
+  flex: 1;
+  min-width: 0;
+}
+
+.input-with-btn button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.model-picker {
+  margin: -4px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--separator);
+  border-radius: 8px;
+  background: var(--bg-window);
+}
+
+.test-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-top: 4px;
+  border: 1px solid var(--separator);
+  border-radius: 8px;
+  background: var(--bg-window);
+}
+
+.test-bar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.summary-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--separator);
+  border-radius: 8px;
+  background: var(--bg-window);
+}
+
+.summary-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Settings window cards & toolbar CTA */
+.settings-toolbar .settings-wizard-btn {
+  min-height: 30px;
+  align-self: center;
+  margin-bottom: 4px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--accent-on-fill);
+  font-size: 12px;
+  font-weight: 700;
+  flex-direction: row;
+}
+
+.settings-toolbar .settings-wizard-btn:hover {
+  background: color-mix(in srgb, var(--accent-fill) 88%, black);
+}
+
+.settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.settings-card {
+  padding: 16px;
+  border: 1px solid var(--separator);
+  border-radius: 10px;
+  background: var(--bg-content);
+}
+
+.settings-card h2 {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 700;
+  margin: 0 0 4px;
+}
+
+.settings-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.settings-card-head p {
+  margin: 0;
+}
+
+.settings-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Reusable slim inline progress bar */
+.inline-bar {
+  position: relative;
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--separator) 70%, transparent);
+  overflow: hidden;
+}
+
+.inline-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent-fill);
+  transition: width 220ms ease-out;
+}
+
+.inline-bar-indeterminate > span {
+  width: 36%;
+  animation: task-slide 1.15s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inline-bar-indeterminate > span {
+    width: 100%;
+    opacity: 0.65;
+  }
+}
+
+@media (max-width: 720px) {
+  .wizard-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mode-card-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -153,10 +153,11 @@ pub fn open_settings<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         "settings",
         tauri::WebviewUrl::App("index.html?window=settings".into()),
     )
-    .title("连接状态")
-    .inner_size(640.0, 620.0)
-    .resizable(false)
-    .minimizable(false)
+    .title("APForge 设置")
+    .inner_size(780.0, 680.0)
+    .min_inner_size(640.0, 540.0)
+    .resizable(true)
+    .minimizable(true)
     .maximizable(false)
     .build()?;
     #[cfg(not(target_os = "macos"))]

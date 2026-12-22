@@ -96,7 +96,17 @@ pub fn check_services_with_config(config: &ServiceProbeConfig) -> Vec<ServiceLig
     let embed_is_mock = settings.embedding_model == "mock-embed";
     let mineru_key = config.mineru_key.as_deref();
     let llm_key = config.llm_key.as_deref();
-    let embed_key = config.embedding_key.as_deref();
+    let same_host = !settings.llm_endpoint.trim().is_empty()
+        && settings
+            .embedding_endpoint
+            .trim()
+            .trim_end_matches('/')
+            .eq_ignore_ascii_case(settings.llm_endpoint.trim().trim_end_matches('/'));
+    let embed_key = config
+        .embedding_key
+        .as_deref()
+        .filter(|k| !k.trim().is_empty())
+        .or(if same_host { llm_key } else { None });
 
     std::thread::scope(|s| {
         let h_mineru = s.spawn(|| probe("mineru", &mineru_url, mineru_key, "文档识别服务"));

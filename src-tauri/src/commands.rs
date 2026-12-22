@@ -686,7 +686,25 @@ pub async fn test_service_connection(
                 "embedding" => Some(embedding_account()),
                 _ => None,
             };
-            account.and_then(|acc| state.secrets.get_secret(acc).ok().flatten())
+            let direct = account.and_then(|acc| state.secrets.get_secret(acc).ok().flatten());
+            if direct.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false) {
+                direct
+            } else if request.service == "embedding" {
+                let llm_ep = with_lib(state, |lib| lib.get_setting("llm_endpoint")).ok().flatten().unwrap_or_default();
+                let same = !llm_ep.trim().is_empty()
+                    && request
+                        .endpoint
+                        .trim()
+                        .trim_end_matches('/')
+                        .eq_ignore_ascii_case(llm_ep.trim().trim_end_matches('/'));
+                if same {
+                    state.secrets.get_secret(llm_account()).ok().flatten()
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
         };
         Ok(crate::services::test_single_service(
             &request,
