@@ -16,7 +16,8 @@ pub fn run_qa(lib: &Library, exam: &ExamRecord) -> AppResult<QaReport> {
     check_choices(exam, &mut issues);
     check_answers(exam, &mut issues);
     Ok(QaReport {
-        ok: issues.is_empty(),
+        // D10: a choice-count mismatch is a review warning, not a typesetting block.
+        ok: issues.iter().all(|issue| issue.code == "choices"),
         issues,
     })
 }
@@ -185,13 +186,29 @@ fn check_choices(exam: &ExamRecord, issues: &mut Vec<QaIssue>) {
             continue;
         }
         let keys: Vec<_> = item.question.choices.iter().map(|c| c.key.as_str()).collect();
-        if keys != ["A", "B", "C", "D", "E"] {
+        let expected = expected_choice_count(exam.subject_code.as_deref().unwrap_or(""));
+        let sequential = keys.iter().enumerate().all(|(i, key)| {
+            key.chars().next() == Some((b'A' + i as u8) as char)
+        });
+        if keys.len() != expected || !sequential {
             issues.push(issue(
                 "choices",
-                &format!("Question {} does not have choices A–E.", item.question_id),
+                &format!(
+                    "建议核对：第 {} 题有 {} 个选项，这个科目通常是 {} 个。",
+                    item.question_id,
+                    keys.len(),
+                    expected
+                ),
                 Some(item.question_id),
             ));
         }
+    }
+}
+
+fn expected_choice_count(subject: &str) -> usize {
+    match subject {
+        "CALC_AB" | "CALC_BC" | "PHYSICS_1" | "PHYSICS_2" | "PHYSICS_C_MECH" | "PHYSICS_C_EM" => 4,
+        _ => 5,
     }
 }
 

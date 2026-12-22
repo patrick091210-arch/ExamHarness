@@ -194,8 +194,9 @@ pub fn mock_vector(text: &str, dimensions: usize) -> Vec<f32> {
     }
     for token in &tokens {
         add_feature(&mut vector, token, 1.0);
-        if token.len() >= 4 {
-            add_feature(&mut vector, &token[..token.len().min(4)], 0.35);
+        let prefix: String = token.chars().take(4).collect();
+        if prefix.chars().count() == 4 {
+            add_feature(&mut vector, &prefix, 0.35);
         }
     }
     for pair in tokens.windows(2) {
@@ -293,4 +294,14 @@ fn copy_dir(from: &Path, to: &Path) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chinese_prefix_does_not_panic() {
+        let v = mock_vector("微积分 BC 第 3 单元", 32);
+        assert_eq!(v.len(), 32);
+    }
 }
