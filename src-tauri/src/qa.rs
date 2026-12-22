@@ -229,9 +229,39 @@ fn check_numbering(source: &str, exam: &ExamRecord, issues: &mut Vec<QaIssue>) {
 }
 
 fn check_choices(exam: &ExamRecord, issues: &mut Vec<QaIssue>) {
-    for item in &exam.items {
+    for (idx, item) in exam.items.iter().enumerate() {
+        let display_no = idx + 1;
+        if crate::db::is_missing_placeholder(&item.question.stem_md) {
+            issues.push(issue(
+                "missing-content",
+                &format!(
+                    "第 {display_no} 题的题干内容为空或存在识别缺失占位符，请先在题库中补全后再排版。"
+                ),
+                Some(item.question_id),
+            ));
+        }
         if item.question.kind != "mcq" {
             continue;
+        }
+        if item.question.choices.len() < 2 {
+            issues.push(issue(
+                "missing-choice",
+                &format!("第 {display_no} 题缺少有效选项，请先在题库中补全后再排版。"),
+                Some(item.question_id),
+            ));
+            continue;
+        }
+        for choice in &item.question.choices {
+            if crate::db::is_missing_placeholder(&choice.text_md) {
+                issues.push(issue(
+                    "missing-choice",
+                    &format!(
+                        "第 {display_no} 题的选项 ({}) 内容为空或识别缺失，请先在题库中补全后再排版。",
+                        choice.key
+                    ),
+                    Some(item.question_id),
+                ));
+            }
         }
         let keys: Vec<_> = item.question.choices.iter().map(|c| c.key.as_str()).collect();
         let expected = expected_choice_count(exam.subject_code.as_deref().unwrap_or(""));
@@ -242,8 +272,7 @@ fn check_choices(exam: &ExamRecord, issues: &mut Vec<QaIssue>) {
             issues.push(issue(
                 "choices",
                 &format!(
-                    "建议核对：第 {} 题有 {} 个选项，这个科目通常是 {} 个。",
-                    item.question_id,
+                    "建议核对：第 {display_no} 题有 {} 个选项，这个科目通常是 {} 个。",
                     keys.len(),
                     expected
                 ),

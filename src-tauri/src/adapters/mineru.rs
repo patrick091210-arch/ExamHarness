@@ -148,11 +148,15 @@ pub fn parse_cloud_v4_with_wait(
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("document.pdf");
+    // Force visual OCR + VLM + formula/table recognition so PDFs whose math is
+    // drawn as vector paths (e.g., College Board AP Classroom booklets) do not
+    // drop short choices or symbols by falling back to an incomplete text layer.
     let body = json!({
-        "files": [{ "name": file_name, "data_id": file_name }],
+        "files": [{ "name": file_name, "data_id": file_name, "is_ocr": true }],
         "model_version": "vlm",
         "enable_formula": true,
-        "enable_table": true
+        "enable_table": true,
+        "language": "en"
     });
     let apply: Value = read_json(
         client
@@ -422,7 +426,11 @@ fn post_local(
         .file("file", source)
         .map_err(|e| AppError::msg(e.to_string()))?
         .text("output_formats", "default")
-        .text("return_images", "true");
+        .text("return_images", "true")
+        .text("parse_method", "ocr")
+        .text("formula_enable", "true")
+        .text("table_enable", "true")
+        .text("lang_list", "en");
     let mut req = client.post(url).multipart(form);
     if let Some(token) = token {
         if !token.is_empty() {

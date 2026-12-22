@@ -17,6 +17,27 @@ import type { ImportQueue, QuestionEdit, ReviewItem, Subject } from "./types";
 
 export type Grade = "ok" | "review" | "bad";
 
+function isMissingPlaceholder(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  const lower = trimmed.toLowerCase();
+  return (
+    lower.includes("[missing") ||
+    lower.includes("missing in source") ||
+    lower.includes("[choice text missing") ||
+    lower.includes("[omitted")
+  );
+}
+
+function hasMissingText(item: ReviewItem): boolean {
+  if (isMissingPlaceholder(item.question.stem_md)) return true;
+  if (item.question.kind === "mcq") {
+    if (item.question.choices.length < 2) return true;
+    if (item.question.choices.some((c) => isMissingPlaceholder(c.text_md))) return true;
+  }
+  return false;
+}
+
 export function gradeOf(item: ReviewItem): Grade {
   if (item.question.images.some((image) => image.missing) || item.question.flags.some((flag) => flag.includes("Missing image"))) {
     return "bad";
@@ -24,7 +45,8 @@ export function gradeOf(item: ReviewItem): Grade {
   if (
     item.question.flags.length > 0 ||
     item.question.images.some((image) => image.low_resolution) ||
-    !item.question.answer_key
+    !item.question.answer_key ||
+    hasMissingText(item)
   ) {
     return "review";
   }
@@ -42,6 +64,10 @@ function flagText(flag: string): string {
   if (flag.includes("Low-resolution")) return "图片偏模糊";
   if (flag.includes("Missing answer")) return "缺答案";
   if (flag.includes("Missing unit")) return "缺单元";
+  if (flag.includes("Missing stem content")) return "题干内容缺失（请对照原页补全）";
+  if (flag.includes("Missing choices")) return "缺少选项（请对照原页补全）";
+  const choiceMatch = flag.match(/^Missing choice\s+([A-Z])$/i);
+  if (choiceMatch) return `选项 ${choiceMatch[1].toUpperCase()} 内容缺失（请对照原页补全）`;
   return flag;
 }
 
@@ -425,11 +451,25 @@ function QuestionCard({
             }}
           />
           <strong>{choice.key}.</strong>
-          <KatexPreview markdown={choice.text_md} images={item.question.images} />
+          {isMissingPlaceholder(choice.text_md) ? (
+            <span className="status-review">（选项内容缺失，请点击下方“展开补全选项”对照原页填写）</span>
+          ) : (
+            <KatexPreview markdown={choice.text_md} images={item.question.images} />
+          )}
         </label>
       ))}
       {item.question.images.some((image) => image.missing) && (
         <p className="status-error">这张图没找到。可以在公式源码里改路径，或删掉这张图的引用。</p>
+      )}
+      {hasMissingText(item) && (
+        <div className="wizard-alert status-review" role="alert" style={{ marginTop: 8 }}>
+          检测到这道题有选项或题干内容在识别时缺失，请对照右侧“原页对照”补全后再入库。{" "}
+          {!sourceOpen && (
+            <button className="btn" type="button" onClick={() => setSourceOpen(true)}>
+              展开补全选项
+            </button>
+          )}
+        </div>
       )}
       <button className="btn" type="button" onClick={() => setSourceOpen((v) => !v)}>
         {sourceOpen ? "收起公式源码" : "编辑公式源码"}

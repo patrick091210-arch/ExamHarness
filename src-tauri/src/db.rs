@@ -1095,6 +1095,18 @@ pub fn reject_secret_key(key: &str) -> AppResult<()> {
     Ok(())
 }
 
+pub fn is_missing_placeholder(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lower = trimmed.to_lowercase();
+    lower.contains("[missing")
+        || lower.contains("missing in source")
+        || lower.contains("[choice text missing")
+        || lower.contains("[omitted")
+}
+
 fn flags_for(q: &QuestionRecord) -> Vec<String> {
     let mut flags = Vec::new();
     if q.images.iter().any(|i| i.missing) {
@@ -1102,6 +1114,20 @@ fn flags_for(q: &QuestionRecord) -> Vec<String> {
     }
     if q.images.iter().any(|i| i.low_resolution) {
         flags.push("Low-resolution image".into());
+    }
+    if is_missing_placeholder(&q.stem_md) {
+        flags.push("Missing stem content".into());
+    }
+    if q.kind == "mcq" {
+        if q.choices.len() < 2 {
+            flags.push("Missing choices".into());
+        } else {
+            for choice in &q.choices {
+                if is_missing_placeholder(&choice.text_md) {
+                    flags.push(format!("Missing choice {}", choice.key));
+                }
+            }
+        }
     }
     if q.answer_key.as_deref().unwrap_or("").trim().is_empty() {
         flags.push("Missing answer".into());
