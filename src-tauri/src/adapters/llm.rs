@@ -1,6 +1,6 @@
 use super::QuestionSplitter;
 use crate::error::{AppError, AppResult};
-use crate::http::{blocking_client, read_json, require_endpoint};
+use crate::http::{blocking_client, chat_completions_url, is_local_endpoint, read_json, require_endpoint};
 use crate::models::{ParsedDocument, SplitDocument};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -22,7 +22,7 @@ impl QuestionSplitter for LiveSplitter {
         on_chunk: &mut dyn FnMut(u32, u32, u32),
         cancel: &dyn Fn() -> bool,
     ) -> AppResult<SplitDocument> {
-        if self.api_key.trim().is_empty() {
+        if self.api_key.trim().is_empty() && !is_local_endpoint(&self.endpoint) {
             return Err(AppError::msg(
                 "Add an LLM API key in Settings › Accounts, or switch to Mock mode.",
             ));
@@ -63,7 +63,7 @@ impl LiveSplitter {
     fn split_one(&self, document: &ParsedDocument) -> AppResult<SplitDocument> {
         let endpoint = require_endpoint(&self.endpoint, "LLM")?;
         let client = blocking_client(Duration::from_secs(120))?;
-        let url = format!("{endpoint}/v1/chat/completions");
+        let url = chat_completions_url(&endpoint);
         let schema = split_schema();
         let body = json!({
             "model": self.model,
@@ -90,13 +90,11 @@ impl LiveSplitter {
                 }
             ]
         });
-        let response: Value = read_json(
-            client
-                .post(url)
-                .bearer_auth(&self.api_key)
-                .json(&body)
-                .send()?,
-        )?;
+        let mut req = client.post(url).json(&body);
+        if !self.api_key.trim().is_empty() {
+            req = req.bearer_auth(self.api_key.trim());
+        }
+        let response: Value = read_json(req.send()?)?;
         let content = response["choices"][0]["message"]["content"]
             .as_str()
             .ok_or_else(|| AppError::msg("The LLM returned no structured question list."))?;

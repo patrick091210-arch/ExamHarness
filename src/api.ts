@@ -21,6 +21,9 @@ import type {
   QaReport,
   OnboardingState,
   EngineAvailability,
+  RemoteModelInfo,
+  ServiceTestRequest,
+  ServiceTestResult,
 } from "./types";
 
 export function inTauri(): boolean {
@@ -383,4 +386,36 @@ export async function checkApiConnectivity(): Promise<OnboardingState> {
 
 export async function engineAvailability(): Promise<EngineAvailability> {
   return invoke("engine_availability");
+}
+
+export async function fetchRemoteModels(
+  endpoint: string,
+  secretName?: "mineru_api" | "llm_api" | "embedding_api",
+  apiKey?: string,
+): Promise<RemoteModelInfo[]> {
+  return invoke("fetch_remote_models", {
+    endpoint,
+    secretName: secretName ?? null,
+    apiKey: apiKey ?? null,
+  });
+}
+
+export async function testServiceConnection(
+  request: ServiceTestRequest,
+): Promise<ServiceTestResult> {
+  return invoke("test_service_connection", { request });
+}
+
+export async function startReindex(): Promise<{ taskId: string; taskType: string }> {
+  return invoke("start_reindex");
+}
+
+export async function pickExportDirectory(): Promise<string | null> {
+  if (!inTauri()) return null;
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title: "选择默认导出文件夹",
+  });
+  return typeof selected === "string" ? selected : null;
 }

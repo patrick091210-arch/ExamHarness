@@ -26,6 +26,71 @@ pub fn require_endpoint(endpoint: &str, label: &str) -> AppResult<String> {
     Ok(trimmed.trim_end_matches('/').to_string())
 }
 
+/// Returns true when the endpoint points to the local machine or loopback,
+/// where OpenAI-compatible servers such as LM Studio or Ollama do not require
+/// an API key.
+pub fn is_local_endpoint(endpoint: &str) -> bool {
+    let lower = endpoint.trim().to_lowercase();
+    lower.contains("127.0.0.1")
+        || lower.contains("localhost")
+        || lower.contains("[::1]")
+        || lower.contains("0.0.0.0")
+        || lower.contains(":11434")
+        || lower.contains(":1234")
+}
+
+/// Normalizes an OpenAI-compatible base URL into a specific resource path
+/// without doubling `/v1` or mangling versioned provider prefixes such as
+/// DashScope (`/compatible-mode/v1`), Zhipu (`/api/paas/v4`), or Gemini
+/// (`/v1beta/openai`).
+pub fn openai_resource_url(endpoint: &str, resource: &str) -> String {
+    let trimmed = endpoint.trim().trim_end_matches('/');
+    let suffix = format!("/{resource}");
+    if trimmed.ends_with(&suffix) {
+        return trimmed.to_string();
+    }
+    // If the user pasted another full endpoint (e.g. .../chat/completions) while
+    // we need .../models or .../embeddings, strip the trailing endpoint segment.
+    let base = trimmed
+        .strip_suffix("/chat/completions")
+        .or_else(|| trimmed.strip_suffix("/embeddings"))
+        .or_else(|| trimmed.strip_suffix("/models"))
+        .unwrap_or(trimmed)
+        .trim_end_matches('/');
+
+    let has_version_prefix = base.ends_with("/v1")
+        || base.ends_with("/v2")
+        || base.ends_with("/v3")
+        || base.ends_with("/v4")
+        || base.ends_with("/openai")
+        || base.ends_with("/v1beta");
+    if has_version_prefix {
+        format!("{base}/{resource}")
+    } else {
+        format!("{base}/v1/{resource}")
+    }
+}
+
+pub fn chat_completions_url(endpoint: &str) -> String {
+    openai_resource_url(endpoint, "chat/completions")
+}
+
+pub fn models_url(endpoint: &str) -> String {
+    openai_resource_url(endpoint, "models")
+}
+
+pub fn ollama_tags_url(endpoint: &str) -> String {
+    let trimmed = endpoint.trim().trim_end_matches('/');
+    let base = trimmed
+        .strip_suffix("/v1/chat/completions")
+        .or_else(|| trimmed.strip_suffix("/v1/embeddings"))
+        .or_else(|| trimmed.strip_suffix("/v1/models"))
+        .or_else(|| trimmed.strip_suffix("/v1"))
+        .unwrap_or(trimmed)
+        .trim_end_matches('/');
+    format!("{base}/api/tags")
+}
+
 pub fn read_json(response: Response) -> AppResult<Value> {
     let status = response.status();
     let url = response.url().to_string();

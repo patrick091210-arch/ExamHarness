@@ -897,3 +897,190 @@ fn chunk_slice_keeps_image_blocks_in_markdown() {
     assert!(sliced.markdown.contains("Question 1"));
     assert!(sliced.markdown.contains("![Velocity graph](images/graph1.png)"));
 }
+
+// ---------- PR 3 flexible API, URL normalization, model discovery & dynamic embeddings ----------
+
+#[test]
+fn openai_url_normalization_handles_all_provider_formats() {
+    use crate::adapters::embed::embeddings_url;
+    use crate::http::{chat_completions_url, models_url, ollama_tags_url};
+
+    assert_eq!(
+        chat_completions_url("https://api.openai.com"),
+        "https://api.openai.com/v1/chat/completions"
+    );
+    assert_eq!(
+        chat_completions_url("https://api.deepseek.com/v1"),
+        "https://api.deepseek.com/v1/chat/completions"
+    );
+    assert_eq!(
+        chat_completions_url("https://dashscope.aliyuncs.com/compatible-mode/v1/"),
+        "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+    );
+    assert_eq!(
+        chat_completions_url("https://open.bigmodel.cn/api/paas/v4"),
+        "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+    );
+    assert_eq!(
+        chat_completions_url("https://generativelanguage.googleapis.com/v1beta/openai"),
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    );
+    assert_eq!(
+        chat_completions_url("http://127.0.0.1:1234/v1/chat/completions"),
+        "http://127.0.0.1:1234/v1/chat/completions"
+    );
+    assert_eq!(
+        models_url("http://127.0.0.1:1234/v1/chat/completions"),
+        "http://127.0.0.1:1234/v1/models"
+    );
+    assert_eq!(
+        embeddings_url("https://api.siliconflow.cn/v1"),
+        "https://api.siliconflow.cn/v1/embeddings"
+    );
+    assert_eq!(
+        ollama_tags_url("http://127.0.0.1:11434/v1"),
+        "http://127.0.0.1:11434/api/tags"
+    );
+}
+
+#[test]
+fn custom_embedding_model_auto_detects_arbitrary_dimensions() {
+    let (_dir, lib, secrets) = open_temp_lib();
+    let import_id = lib.create_import("seed", "pdf").unwrap();
+    let qid = insert_approved(&lib, "CALC_BC", "limit of sin(x)/x as x approaches 0", import_id);
+
+    let mut server = mockito::Server::new();
+    let custom_vec = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let mock = server
+        .mock("POST", "/v1/embeddings")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            serde_json::json!({
+                "data": [{"index": 0, "embedding": custom_vec}]
+            })
+            .to_string(),
+        )
+        .create();
+
+    lib.put_setting("adapter_mode", "live").unwrap();
+    lib.put_setting("embedding_endpoint", &format!("{}/v1", server.url()))
+        .unwrap();
+    lib.put_setting("embedding_model", "my-custom-gguf-embed")
+        .unwrap();
+
+    // Local mockito URL requires no key, and 6-dim vector should auto-adapt the vec0 table.
+    crate::embed::embed_approved(&lib, &secrets).unwrap();
+    mock.assert();
+    assert_eq!(
+        lib.get_setting("embedding_dimensions").unwrap().as_deref(),
+        Some("6")
+    );
+    let stored = lib.load_question_embedding(qid).unwrap().unwrap();
+    assert_eq!(stored.len(), 6);
+}
+
+#[test]
+fn fetch_remote_models_supports_openai_and_ollama_fallback() {
+    let mut openai = mockito::Server::new();
+    let m1 = openai
+        .mock("GET", "/v1/models")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"data":[{"id":"gpt-4o-mini"},{"id":"text-embedding-qwen3-embedding-4b"}]}"#)
+        .create();
+    let models = crate::services::fetch_remote_models(&openai.url(), None).unwrap();
+    m1.assert();
+    assert_eq!(models.len(), 2);
+    assert!(models
+        .iter()
+        .any(|m| m.id == "text-embedding-qwen3-embedding-4b" && m.is_embedding));
+    assert!(models.iter().any(|m| m.id == "gpt-4o-mini" && !m.is_embedding));
+
+    let mut ollama = mockito::Server::new();
+    let _m_404 = ollama.mock("GET", "/v1/models").with_status(404).create();
+    let m_tags = ollama
+        .mock("GET", "/api/tags")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"models":[{"name":"qwen2.5:7b"},{"name":"bge-m3:latest"}]}"#)
+        .create();
+    let ollama_models = crate::services::fetch_remote_models(&ollama.url(), None).unwrap();
+    m_tags.assert();
+    assert_eq!(ollama_models.len(), 2);
+    assert!(ollama_models.iter().any(|m| m.id == "bge-m3:latest" && m.is_embedding));
+}
+
+#[test]
+fn test_single_service_probes_embedding_dimensions_and_llm_models() {
+    let mut server = mockito::Server::new();
+    let _models_mock = server
+        .mock("GET", "/v1/models")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"data":[{"id":"qwen2.5-14b"},{"id":"qwen3-embedding-4b"}]}"#)
+        .create();
+    let _embed_mock = server
+        .mock("POST", "/v1/embeddings")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            serde_json::json!({
+                "data": [{"index": 0, "embedding": vec![0.1f32; 2560]}]
+            })
+            .to_string(),
+        )
+        .create();
+
+    let llm_res = crate::services::test_single_service(
+        &crate::services::ServiceTestRequest {
+            service: "llm".into(),
+            endpoint: format!("{}/v1", server.url()),
+            model: Some("qwen2.5-14b".into()),
+            mineru_mode: None,
+            api_key: None,
+        },
+        None,
+    );
+    assert_eq!(llm_res.light, "green", "{}", llm_res.friendly_message);
+    assert_eq!(llm_res.detected_models.len(), 2);
+
+    let embed_res = crate::services::test_single_service(
+        &crate::services::ServiceTestRequest {
+            service: "embedding".into(),
+            endpoint: server.url(),
+            model: Some("qwen3-embedding-4b".into()),
+            mineru_mode: None,
+            api_key: None,
+        },
+        None,
+    );
+    assert_eq!(embed_res.light, "green", "{}", embed_res.friendly_message);
+    assert_eq!(embed_res.detected_dimensions, Some(2560));
+}
+
+#[test]
+fn reindex_task_emits_progress_and_updates_vectors() {
+    use crate::tasks::{TaskRegistry, TaskStatus, TaskType, VecSink};
+    use std::sync::Arc;
+
+    let (dir, lib, secrets) = open_temp_lib();
+    let import_id = lib.create_import("seed", "pdf").unwrap();
+    insert_approved(&lib, "CALC_BC", "derivative of cos(x)", import_id);
+    insert_approved(&lib, "CALC_BC", "integral of sin(x)", import_id);
+    drop(lib);
+
+    let sink = Arc::new(VecSink::default());
+    let reg = Arc::new(TaskRegistry::new(sink.clone()));
+    reg.register_pending("idx_test", TaskType::IndexEmbed, 3);
+    crate::tasks::reindex_task::run_reindex_task(
+        dir.path().to_path_buf(),
+        Arc::new(secrets),
+        reg,
+        "idx_test".into(),
+    );
+    let events = sink.events.lock().unwrap().clone();
+    assert_eq!(events.last().unwrap().status, TaskStatus::Completed);
+    let lib = Library::open(dir.path()).unwrap();
+    assert_eq!(lib.embedding_count().unwrap(), 2);
+}

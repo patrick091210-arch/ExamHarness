@@ -49,6 +49,16 @@ pub fn load_settings(lib: &Library, secrets: &dyn SecretStore) -> AppResult<AppS
             .get_setting("onboarding_complete")?
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false),
+        auto_compile_preview: lib
+            .get_setting("auto_compile_preview")?
+            .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+            .unwrap_or(true),
+        default_export_dir: lib
+            .get_setting("default_export_dir")?
+            .filter(|v| !v.trim().is_empty()),
+        embedding_dimensions: lib
+            .get_setting("embedding_dimensions")?
+            .and_then(|v| v.parse::<usize>().ok()),
     })
 }
 
@@ -76,12 +86,18 @@ pub fn save_public_settings(lib: &Library, settings: &AppSettings) -> AppResult<
     }
     lib.put_setting("mineru_endpoint", settings.mineru_endpoint.trim())?;
     lib.put_setting("llm_endpoint", settings.llm_endpoint.trim())?;
-    lib.put_setting("llm_model", &settings.llm_model)?;
+    lib.put_setting("llm_model", settings.llm_model.trim())?;
     if let Some(id) = settings.default_subject_id {
         lib.put_setting("default_subject_id", &id.to_string())?;
     }
     lib.put_setting("search_mode", &settings.search_mode)?;
-    lib.put_setting("embedding_model", &settings.embedding_model)?;
+    let embed_model = settings.embedding_model.trim();
+    let embed_model = if embed_model.is_empty() {
+        "mock-embed"
+    } else {
+        embed_model
+    };
+    lib.put_setting("embedding_model", embed_model)?;
     lib.put_setting("embedding_endpoint", settings.embedding_endpoint.trim())?;
     let engine = match settings.compile_engine.as_str() {
         "tectonic" | "xelatex" | "pdflatex" | "auto" => settings.compile_engine.as_str(),
@@ -99,15 +115,25 @@ pub fn save_public_settings(lib: &Library, settings: &AppSettings) -> AppResult<
         "onboarding_complete",
         if settings.onboarding_complete { "1" } else { "0" },
     )?;
+    lib.put_setting(
+        "auto_compile_preview",
+        if settings.auto_compile_preview { "1" } else { "0" },
+    )?;
+    lib.put_setting(
+        "default_export_dir",
+        settings.default_export_dir.as_deref().unwrap_or("").trim(),
+    )?;
+    let dims = settings
+        .embedding_dimensions
+        .filter(|d| *d > 0 && !crate::adapters::embed::has_known_dimensions(embed_model))
+        .or_else(|| lib.stored_dimensions_for_model(embed_model).ok().flatten())
+        .unwrap_or_else(|| crate::adapters::embed::dimensions_for(embed_model));
     let model_id = lib.upsert_embedding_model(
-        &settings.embedding_model,
-        crate::adapters::embed::dimensions_for(&settings.embedding_model) as i64,
-        crate::adapters::embed::provider_for(&settings.embedding_model),
+        embed_model,
+        dims as i64,
+        crate::adapters::embed::provider_for(embed_model),
     )?;
     lib.put_setting("embedding_model_id", &model_id.to_string())?;
-    lib.ensure_embedding_space(
-        crate::adapters::embed::dimensions_for(&settings.embedding_model),
-        &settings.embedding_model,
-    )?;
+    lib.ensure_embedding_space(dims, embed_model)?;
     Ok(())
 }
