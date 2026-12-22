@@ -5,7 +5,7 @@ use crate::adapters::mock::MockEmbedder;
 use crate::adapters::EmbeddingProvider;
 use crate::db::Library;
 use crate::error::{AppError, AppResult};
-use crate::keychain::{embedding_account, SecretStore};
+use crate::keychain::{embedding_account, llm_account, SecretStore};
 use crate::models::QuestionRecord;
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -85,9 +85,16 @@ pub fn build_embedder(lib: &Library, secrets: &dyn SecretStore) -> AppResult<Box
     let endpoint = lib
         .get_setting("embedding_endpoint")?
         .unwrap_or_else(|| default_endpoint_for(&model).into());
-    let api_key = secrets
+    let llm_endpoint = lib.get_setting("llm_endpoint")?.unwrap_or_default();
+    let mut api_key = secrets
         .get_secret(embedding_account())?
         .unwrap_or_default();
+    if api_key.trim().is_empty()
+        && !llm_endpoint.trim().is_empty()
+        && endpoint.trim().trim_end_matches('/').eq_ignore_ascii_case(llm_endpoint.trim().trim_end_matches('/'))
+    {
+        api_key = secrets.get_secret(llm_account())?.unwrap_or_default();
+    }
     // Pass dimensions = 0 for custom/unknown models so any output size is
     // accepted and auto-synced into `embedding_models` and `question_embeddings`.
     let expected_dims = if crate::adapters::embed::has_known_dimensions(&model) {
@@ -255,9 +262,16 @@ pub fn embed_query_with_timeout(
     let endpoint = lib
         .get_setting("embedding_endpoint")?
         .unwrap_or_else(|| default_endpoint_for(&model).into());
-    let api_key = secrets
+    let llm_endpoint = lib.get_setting("llm_endpoint")?.unwrap_or_default();
+    let mut api_key = secrets
         .get_secret(embedding_account())?
         .unwrap_or_default();
+    if api_key.trim().is_empty()
+        && !llm_endpoint.trim().is_empty()
+        && endpoint.trim().trim_end_matches('/').eq_ignore_ascii_case(llm_endpoint.trim().trim_end_matches('/'))
+    {
+        api_key = secrets.get_secret(llm_account())?.unwrap_or_default();
+    }
     let live = LiveEmbedder {
         endpoint: endpoint.clone(),
         model: model.clone(),

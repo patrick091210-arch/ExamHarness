@@ -182,8 +182,21 @@ export const copy = {
 } as const;
 
 export function subjectLabel(code: string, fallback: string): string {
-  if (code === "CALC_BC" || fallback === "AP Calculus BC") return "AP 微积分 BC";
-  if (code === "CALC_AB" || fallback === "AP Calculus AB") return "AP 微积分 AB";
+  const map: Record<string, string> = {
+    CALC_AB: "AP 微积分 AB",
+    CALC_BC: "AP 微积分 BC",
+    PHYSICS_C_MECH: "AP 物理 C：力学",
+    PHYSICS_C_EM: "AP 物理 C：电磁学",
+    PHYSICS_1: "AP 物理 1",
+    CHEM: "AP 化学",
+    BIO: "AP 生物",
+    US_HISTORY: "AP 美国历史",
+    ENG_LANG: "AP 英语语言",
+    STATS: "AP 统计学",
+  };
+  if (map[code]) return map[code];
+  if (fallback === "AP Calculus BC") return "AP 微积分 BC";
+  if (fallback === "AP Calculus AB") return "AP 微积分 AB";
   return fallback;
 }
 
