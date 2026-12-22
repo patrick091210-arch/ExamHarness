@@ -1,6 +1,6 @@
 [package]
 name = "apforge"
-version = "0.1.1"
+version = "0.1.2"
 description = "APForge — local AP question bank"
 authors = ["APForge"]
 edition = "2021"
