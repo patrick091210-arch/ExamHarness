@@ -189,6 +189,7 @@ export function subjectLabel(code: string, fallback: string): string {
 
 export function inspectorNote(note: string): string {
   if (note === "Selected from the local bank.") return "题目选自本地题库。";
+  if (note === "Added from the bank.") return "从题库加入。";
   if (note === "Matches the unit and difficulty.") return "符合单元和难度要求。";
   if (note === "At least one selected item keeps its figure.") return "至少保留了一道带图的题。";
   const excluded = note.match(/^Items from (\d+) or later were excluded\.$/);

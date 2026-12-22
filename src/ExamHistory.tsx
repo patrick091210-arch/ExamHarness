@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { examHistory, examPdfDataUrl, exportExam, getExam } from "./api";
+import { statusLabel } from "./copy/zh-Hans";
 import { PdfPreview } from "./PdfPreview";
 import type { ExamRecord, HistoryRow } from "./types";
 
@@ -20,7 +21,7 @@ export function ExamHistory({
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const visible = rows.filter((row) =>
-    `${row.title} ${row.compile_status || row.status}`.toLowerCase().includes(search.toLowerCase()),
+    `${row.title} ${historyStatus(row)}`.toLowerCase().includes(search.toLowerCase()),
   );
   const selected = visible.find((row) => row.exam_id === selectedId) ?? visible[0] ?? null;
 
@@ -89,11 +90,7 @@ export function ExamHistory({
                 <td>{formatWhen(row.compiled_at)}</td>
                 <td>
                   <span className={row.compile_status === "succeeded" ? "status-ok" : "status-error"}>
-                    {row.compile_status === "succeeded"
-                      ? "可导出"
-                      : row.compile_status === "failed"
-                        ? "排版未完成"
-                        : row.status}
+                    {historyStatus(row)}
                   </span>
                 </td>
               </tr>
@@ -119,7 +116,7 @@ export function ExamHistory({
             <p>{selected.title}</p>
             <p className="muted">{formatWhen(selected.compiled_at)}</p>
             <p className={selected.compile_status === "succeeded" ? "status-ok" : "status-error"}>
-              {selected.compile_status === "succeeded" ? "可导出" : selected.compile_status || selected.status}
+              {historyStatus(selected)}
             </p>
             {selected.engine && <p className="caption"></p>}
             <button
@@ -148,6 +145,12 @@ export function ExamHistory({
       )}
     </div>
   );
+}
+
+function historyStatus(row: HistoryRow): string {
+  if (row.compile_status === "succeeded") return "可导出";
+  if (row.compile_status === "failed") return "排版未完成";
+  return statusLabel(row.status);
 }
 
 function formatWhen(value: string | null): string {

@@ -461,7 +461,7 @@ pub async fn replace_exam_item(app: AppHandle, request: ReplaceRequest) -> Resul
 pub async fn add_exam_item(app: AppHandle, request: ExamItemEdit) -> Result<ExamRecord, String> {
     spawn_cmd(app, move |state| {
         with_lib(state, |lib| {
-            lib.add_exam_question(request.exam_id, request.question_id, "Added from the bank.")?;
+            lib.add_exam_question(request.exam_id, request.question_id, "从题库加入。")?;
             refresh_coverage(lib, request.exam_id)?;
             let mut exam = lib.load_exam(request.exam_id)?;
             attach_exam_images(lib, &mut exam);
