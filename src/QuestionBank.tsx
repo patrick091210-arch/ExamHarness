@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   deleteQuestion,
   previewDeleteQuestion,
   saveQuestion,
   searchBank,
   similarQuestions,
+  startReindex,
+  waitForTask,
 } from "./api";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { kindLabel, subjectLabel } from "./copy/zh-Hans";
 import { KatexPreview } from "./KatexPreview";
 import type {
   BankSearchQuery,
@@ -52,19 +56,42 @@ export function QuestionBank({
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [similar, setSimilar] = useState<SearchHit[]>([]);
+  const [loadingSimilar, setLoadingSimilar] = useState(false);
   const [sort, setSort] = useState("id");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const [reindexing, setReindexing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [bankQuery, setBankQuery] = useState(search);
+  const [pendingDelete, setPendingDelete] = useState<{
+    id: number;
+    force: boolean;
+    message: string;
+  } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
   const examples = ["求导的实际意义", "带图的简答题", "第 6 单元积分应用"];
 
   const selected = useMemo(
     () => hits.find((hit) => hit.question.id === selectedId)?.question ?? null,
     [hits, selectedId],
   );
+
+  // Support macOS menu bar "加入试卷" while viewing Question Bank
+  const selectedRef = useRef<number | null>(null);
+  selectedRef.current = selected?.id ?? null;
+  const onAddRef = useRef(onAddToExam);
+  onAddRef.current = onAddToExam;
+  useEffect(() => {
+    const handler = () => {
+      if (selectedRef.current) onAddRef.current(selectedRef.current);
+    };
+    window.addEventListener("apforge-add-selected-to-exam", handler);
+    return () => window.removeEventListener("apforge-add-selected-to-exam", handler);
+  }, []);
 
   useEffect(() => {
     const query: BankSearchQuery = {
@@ -86,6 +113,7 @@ export function QuestionBank({
           if (cancelled) return;
           setHits(next);
           setError(null);
+          setHasLoadedOnce(true);
           setSelectedId((current) => {
             if (current && next.some((hit) => hit.question.id === current)) return current;
             return next[0]?.question.id ?? null;
@@ -107,15 +135,20 @@ export function QuestionBank({
   useEffect(() => {
     if (!selectedId) {
       setSimilar([]);
+      setLoadingSimilar(false);
       return;
     }
     let cancelled = false;
+    setLoadingSimilar(true);
     similarQuestions(selectedId)
       .then((next) => {
         if (!cancelled) setSimilar(next);
       })
       .catch(() => {
         if (!cancelled) setSimilar([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSimilar(false);
       });
     return () => {
       cancelled = true;
@@ -131,7 +164,56 @@ export function QuestionBank({
     }
   }
 
-  const bankEmpty = !loading && hits.length === 0 && !bankQuery && filtersAreEmpty(filters);
+  async function triggerReindex() {
+    setReindexing(true);
+    setError(null);
+    try {
+      const handle = await startReindex();
+      window.dispatchEvent(new CustomEvent("apforge-task-open"));
+      await waitForTask(handle.taskId);
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      const text = String(err).replace(/^Error:\s*/, "");
+      if (!text.includes("已取消")) setError(text);
+    } finally {
+      setReindexing(false);
+    }
+  }
+
+  async function requestDelete(id: number) {
+    setError(null);
+    try {
+      const preview = await previewDeleteQuestion(id);
+      const names = preview.exams.map((exam) => exam.title).join("、");
+      setPendingDelete({
+        id,
+        force: preview.exams.length > 0,
+        message: names
+          ? `这道题正在这些试卷里使用：${names}。删除后这些试卷会缺题，仍要删除吗？可以用 ⌘Z 撤销。`
+          : "删除这道题？删除后可以用 ⌘Z 撤销。",
+      });
+    } catch (err) {
+      setError(String(err));
+    }
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      const undo = await deleteQuestion(pendingDelete.id, pendingDelete.force);
+      window.dispatchEvent(new CustomEvent("apforge-undo", { detail: undo }));
+      setPendingDelete(null);
+      await onChanged();
+      setReloadKey((value) => value + 1);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const bankEmpty = !loading && hasLoadedOnce && hits.length === 0 && !bankQuery && filtersAreEmpty(filters);
 
   if (bankEmpty) {
     return (
@@ -155,7 +237,15 @@ export function QuestionBank({
             aria-label="描述你要找的题"
             onChange={(e) => setBankQuery(e.target.value)}
           />
-          <span className="caption">智能搜索</span>
+          <button
+            className="btn"
+            type="button"
+            disabled={reindexing}
+            onClick={() => void triggerReindex()}
+            title="切换向量模型后，为全部已入库题目重新生成语义索引"
+          >
+            {reindexing ? "索引中…" : "重建索引"}
+          </button>
         </div>
         <div className="chip-row">
           <span className="caption">试试：</span>
@@ -171,9 +261,11 @@ export function QuestionBank({
             value={filters.subject_id ?? ""}
             onChange={(e) => setFilters({ ...filters, subject_id: e.target.value ? Number(e.target.value) : null })}
           >
-            <option value="">科目</option>
+            <option value="">全部科目</option>
             {subjects.map((subject) => (
-              <option key={subject.id} value={subject.id}>{subject.name}</option>
+              <option key={subject.id} value={subject.id}>
+                {subjectLabel(subject.code, subject.name)}
+              </option>
             ))}
           </select>
           <select
@@ -181,7 +273,7 @@ export function QuestionBank({
             value={filters.kind ?? ""}
             onChange={(e) => setFilters({ ...filters, kind: e.target.value || null })}
           >
-            <option value="">题型</option>
+            <option value="">全部题型</option>
             <option value="mcq">选择题</option>
             <option value="frq">简答题</option>
           </select>
@@ -190,13 +282,13 @@ export function QuestionBank({
             value={filters.unit ?? ""}
             onChange={(e) => setFilters({ ...filters, unit: e.target.value || null })}
           >
-            <option value="">单元</option>
+            <option value="">全部单元</option>
             {units.map((unit) => (
               <option key={unit} value={unit}>第 {unit} 单元</option>
             ))}
           </select>
           <button
-            className="btn"
+            className={`btn ${filters.has_image ? "btn-selected" : ""}`}
             type="button"
             aria-pressed={filters.has_image === true}
             onClick={() => setFilters({ ...filters, has_image: filters.has_image ? null : true })}
@@ -209,12 +301,22 @@ export function QuestionBank({
             </button>
           )}
         </div>
+        <div className="bank-status-bar" role="status">
+          <span className="caption">
+            {loading ? "正在检索题库…" : `共 ${hits.length} 道题`}
+          </span>
+          {loading && (
+            <div className="inline-bar inline-bar-indeterminate bank-status-progress">
+              <span />
+            </div>
+          )}
+        </div>
         {error && (
           <p className="status-error error-banner" role="alert">
             {error}
           </p>
         )}
-        {loading && (
+        {loading && !hasLoadedOnce && (
           <div className="skeleton-list" aria-hidden="true">
             <div className="skeleton-row" />
             <div className="skeleton-row" />
@@ -265,40 +367,39 @@ export function QuestionBank({
       {inspector && selected && (
         <aside className="pane inspector-pane bank-inspector bank-detail-slide" aria-label="详情">
           <div className="inspector-body">
-            {selected && (
-              <BankInspector
-                question={selected}
-                subjects={subjects}
-                similar={similar}
-                editing={editing}
-                onEdit={() => setEditing(true)}
-                onCancel={() => setEditing(false)}
-                onSelectSimilar={(id) => {
-                  setSelectedId(id);
-                  setEditing(false);
-                }}
-                onSaved={async () => {
-                  setEditing(false);
-                  await onChanged();
-                  setReloadKey((value) => value + 1);
-                }}
-                onAddToExam={() => onAddToExam(selected.id)}
-                onDelete={async () => {
-                  const preview = await previewDeleteQuestion(selected.id);
-                  const names = preview.exams.map((exam) => exam.title).join("、");
-                  const message = names
-                    ? `这道题正在这些试卷里使用：${names}。删除后这些试卷会缺题。仍要删除吗？`
-                    : "删除这道题？可以用 ⌘Z 撤销。";
-                  if (!window.confirm(message)) return;
-                  const undo = await deleteQuestion(selected.id, preview.exams.length > 0);
-                  window.dispatchEvent(new CustomEvent("apforge-undo", { detail: undo }));
-                  setReloadKey((value) => value + 1);
-                }}
-              />
-            )}
+            <BankInspector
+              question={selected}
+              subjects={subjects}
+              similar={similar}
+              loadingSimilar={loadingSimilar}
+              editing={editing}
+              onEdit={() => setEditing(true)}
+              onCancel={() => setEditing(false)}
+              onSelectSimilar={(id) => {
+                setSelectedId(id);
+                setEditing(false);
+              }}
+              onSaved={async () => {
+                setEditing(false);
+                await onChanged();
+                setReloadKey((value) => value + 1);
+              }}
+              onAddToExam={() => onAddToExam(selected.id)}
+              onDelete={() => void requestDelete(selected.id)}
+            />
           </div>
         </aside>
       )}
+      <ConfirmDialog
+        open={!!pendingDelete}
+        title="删除这道题？"
+        message={pendingDelete?.message ?? ""}
+        confirmLabel="确认删除"
+        busy={deleting}
+        busyLabel="正在删除…"
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 }
@@ -364,7 +465,7 @@ function BankRow({
       <td className="stem-cell">
         <KatexPreview markdown={truncateStem(question.stem_md)} images={question.images} />
       </td>
-      <td>{question.kind === "frq" ? "简答题" : "选择题"}</td>
+      <td>{kindLabel(question.kind)}</td>
       <td>{question.unit || "—"}</td>
       <td>{question.difficulty ?? "—"}</td>
     </tr>
@@ -375,6 +476,7 @@ function BankInspector({
   question,
   subjects,
   similar,
+  loadingSimilar,
   editing,
   onEdit,
   onCancel,
@@ -386,20 +488,22 @@ function BankInspector({
   question: QuestionRecord;
   subjects: Subject[];
   similar: SearchHit[];
+  loadingSimilar: boolean;
   editing: boolean;
   onEdit: () => void;
   onCancel: () => void;
   onSelectSimilar: (id: number) => void;
   onSaved: () => Promise<void>;
   onAddToExam: () => void;
-  onDelete: () => Promise<void>;
+  onDelete: () => void;
 }) {
   return (
     <div className="bank-detail">
       <h2>本题</h2>
       <p className="status-ok">已入库</p>
       <p className="muted">
-        {question.kind.toUpperCase()} · 单元 {question.unit || "—"} · {question.subject_code}
+        {kindLabel(question.kind)} · 单元 {question.unit || "—"} ·{" "}
+        {subjectLabel(question.subject_code, question.subject_code)}
         {question.difficulty ? ` · 难度 ${question.difficulty}` : ""}
       </p>
       {!editing && (
@@ -437,7 +541,7 @@ function BankInspector({
             <button className="btn" type="button" onClick={onAddToExam}>
               加入试卷
             </button>
-            <button className="btn" type="button" onClick={() => void onDelete()}>
+            <button className="btn" type="button" onClick={onDelete}>
               删除
             </button>
           </div>
@@ -447,17 +551,28 @@ function BankInspector({
         <BankEditor question={question} subjects={subjects} onCancel={onCancel} onSaved={onSaved} />
       )}
       <h3>相似题目</h3>
-      {similar.length === 0 && <p className="caption">题库里暂时没有相似的题。</p>}
-      {similar.map((hit) => (
-        <button
-          key={hit.question.id}
-          type="button"
-          className="queue-row"
-          onClick={() => onSelectSimilar(hit.question.id)}
-        >
-          <KatexPreview markdown={truncateStem(hit.question.stem_md)} images={hit.question.images} />
-        </button>
-      ))}
+      {loadingSimilar && (
+        <div role="status" style={{ marginBottom: 8 }}>
+          <div className="inline-bar inline-bar-indeterminate" style={{ marginBottom: 4 }}>
+            <span />
+          </div>
+          <p className="caption" style={{ margin: 0 }}>正在检索相似题目…</p>
+        </div>
+      )}
+      {!loadingSimilar && similar.length === 0 && (
+        <p className="caption">题库里暂时没有相似的题。</p>
+      )}
+      {!loadingSimilar &&
+        similar.map((hit) => (
+          <button
+            key={hit.question.id}
+            type="button"
+            className="queue-row"
+            onClick={() => onSelectSimilar(hit.question.id)}
+          >
+            <KatexPreview markdown={truncateStem(hit.question.stem_md)} images={hit.question.images} />
+          </button>
+        ))}
     </div>
   );
 }
@@ -474,6 +589,7 @@ function BankEditor({
   onSaved: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState<QuestionEdit>(toBankEdit(question));
+  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -482,6 +598,7 @@ function BankEditor({
   }, [question.id]);
 
   async function save() {
+    setSaving(true);
     setMessage(null);
     try {
       await saveQuestion(draft);
@@ -489,6 +606,8 @@ function BankEditor({
       setMessage("已保存");
     } catch (err) {
       setMessage(String(err));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -499,11 +618,16 @@ function BankEditor({
         void save();
       }}
     >
+      {saving && (
+        <div className="inline-bar inline-bar-indeterminate" style={{ marginBottom: 8 }}>
+          <span />
+        </div>
+      )}
       <div className="editor-actions">
-        <button className="btn-prominent" type="submit">
-          保存修改
+        <button className="btn-prominent" type="submit" disabled={saving}>
+          {saving ? "保存中…" : "保存修改"}
         </button>
-        <button className="btn" type="button" onClick={onCancel}>
+        <button className="btn" type="button" disabled={saving} onClick={onCancel}>
           取消
         </button>
         {message && <span className="caption">{message}</span>}
@@ -551,7 +675,7 @@ function BankEditor({
         >
           {subjects.map((subject) => (
             <option key={subject.id} value={subject.id}>
-              {subject.name}
+              {subjectLabel(subject.code, subject.name)}
             </option>
           ))}
         </select>

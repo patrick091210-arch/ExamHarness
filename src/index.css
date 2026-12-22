@@ -105,9 +105,23 @@ textarea:focus-visible,
 }
 
 .sidebar {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
   background: color-mix(in srgb, var(--bg-window) 55%, transparent);
   border-right: 1px solid var(--separator);
   padding: 12px 8px;
+}
+
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar-footer {
+  padding-top: 8px;
+  border-top: 1px solid var(--separator);
 }
 
 .main-col,
@@ -1511,4 +1525,30 @@ fieldset.field input[type="radio"] {
   .mode-card-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Unified workspace loading & status strips */
+.bank-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 12px 8px;
+  border-bottom: 1px solid var(--separator);
+}
+
+.bank-status-progress {
+  max-width: 180px;
+}
+
+.studio-busy-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--separator);
+  background: var(--bg-window);
+}
+
+.pdf-busy-label {
+  margin-left: auto;
 }

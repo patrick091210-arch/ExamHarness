@@ -121,11 +121,15 @@ pub fn run_export_task(
             std::fs::create_dir_all(&dir)?;
             let student = dir.join("学生卷.pdf");
             let teacher = dir.join("解析卷.pdf");
+            let latex_zip = dir.join("试卷源码.zip");
             std::fs::copy(&outcome.student_pdf, &student)?;
             std::fs::copy(&outcome.teacher_pdf, &teacher)?;
+            if std::path::Path::new(&outcome.latex_zip).exists() {
+                let _ = std::fs::copy(&outcome.latex_zip, &latex_zip);
+            }
             saved = student.to_string_lossy().to_string();
         }
-        ctx.progress_items(2, 2, "份", "学生卷和解析卷已写入");
+        ctx.progress_items(3, 3, "份", "学生卷、解析卷和 LaTeX 源码包已写入");
         ctx.begin_stage(2, "done", "导出完成", 90.0, 10.0, "导出完成");
         Ok(TaskSummary {
             headline: "已导出学生卷和解析卷".into(),

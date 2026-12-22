@@ -9,6 +9,7 @@ import {
   previewDeleteQuestion,
   saveQuestion,
 } from "./api";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { copy, friendlyImportError, glossary, kindLabel, statusLabel, subjectLabel } from "./copy/zh-Hans";
 import { KatexPreview } from "./KatexPreview";
 import { PdfPreview } from "./PdfPreview";
@@ -44,6 +45,14 @@ function flagText(flag: string): string {
   return flag;
 }
 
+type PendingDelete = {
+  kind: "import" | "question";
+  id: number;
+  force: boolean;
+  title: string;
+  message: string;
+};
+
 export function ImportReview({
   queue,
   search,
@@ -69,6 +78,11 @@ export function ImportReview({
 }) {
   const [filter, setFilter] = useState<"all" | "review" | "bad">("all");
   const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [batchApproving, setBatchApproving] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
   const items = queue.flatMap((group) => group.items);
   const counts = {
     ok: items.filter((item) => gradeOf(item) === "ok" && item.question.status !== "approved").length,
@@ -91,6 +105,63 @@ export function ImportReview({
     group.items.some((item) => item.question.id === selectedId),
   );
 
+  async function requestDeleteImport(importId: number) {
+    setError(null);
+    try {
+      const preview = await previewDeleteImport(importId);
+      const names = preview.exams.map((exam) => exam.title).join("、");
+      setPendingDelete({
+        kind: "import",
+        id: importId,
+        force: preview.exams.length > 0,
+        title: "删除这次导入？",
+        message: names
+          ? `这次导入的题目正在这些试卷里使用：${names}。删除后这些试卷会缺题，仍要删除整次导入吗？可以用 ⌘Z 撤销。`
+          : "删除这次导入的全部题目？删除后可以用 ⌘Z 撤销。",
+      });
+    } catch (err) {
+      setError(String(err));
+    }
+  }
+
+  async function requestDeleteQuestion(questionId: number) {
+    setError(null);
+    try {
+      const preview = await previewDeleteQuestion(questionId);
+      const names = preview.exams.map((exam) => exam.title).join("、");
+      setPendingDelete({
+        kind: "question",
+        id: questionId,
+        force: preview.exams.length > 0,
+        title: "删除这道题？",
+        message: names
+          ? `这道题正在这些试卷里使用：${names}。删除后这些试卷会缺题，仍要删除吗？可以用 ⌘Z 撤销。`
+          : "删除这道题？删除后可以用 ⌘Z 撤销。",
+      });
+    } catch (err) {
+      setError(String(err));
+    }
+  }
+
+  async function confirmPendingDelete() {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      const undo =
+        pendingDelete.kind === "import"
+          ? await deleteImport(pendingDelete.id, pendingDelete.force)
+          : await deleteQuestion(pendingDelete.id, pendingDelete.force);
+      window.dispatchEvent(new CustomEvent("apforge-undo", { detail: undo }));
+      setPendingDelete(null);
+      await onSaved();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
     <div className={`import-layout review-cards ${inspector ? "" : "inspector-hidden"}`}>
       <div className="pane" role="listbox" aria-label={copy.importQueue}>
@@ -99,25 +170,61 @@ export function ImportReview({
             {items.length} 道题 · ● {items.filter((item) => gradeOf(item) === "ok").length} 正常 · ▲ {counts.review} 建议核对 · ✕ {counts.bad} 图片异常
           </p>
           <div className="chip-row">
-            <button className="btn" type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>全部</button>
-            <button className="btn" type="button" aria-pressed={filter === "review"} onClick={() => setFilter("review")}>建议核对</button>
-            <button className="btn" type="button" aria-pressed={filter === "bad"} onClick={() => setFilter("bad")}>图片异常</button>
+            <button
+              className={`btn ${filter === "all" ? "btn-selected" : ""}`}
+              type="button"
+              aria-pressed={filter === "all"}
+              onClick={() => setFilter("all")}
+            >
+              全部
+            </button>
+            <button
+              className={`btn ${filter === "review" ? "btn-selected" : ""}`}
+              type="button"
+              aria-pressed={filter === "review"}
+              onClick={() => setFilter("review")}
+            >
+              建议核对
+            </button>
+            <button
+              className={`btn ${filter === "bad" ? "btn-selected" : ""}`}
+              type="button"
+              aria-pressed={filter === "bad"}
+              onClick={() => setFilter("bad")}
+            >
+              图片异常
+            </button>
           </div>
           {selectedImport && counts.ok > 0 && (
             <button
               className="btn-prominent"
               type="button"
-              onClick={() =>
-                void approveCleanQuestions(selectedImport.import.id).then(async (n) => {
-                  setNote(`已入库 ${n} 道题`);
+              disabled={batchApproving}
+              onClick={async () => {
+                setBatchApproving(true);
+                setNote(null);
+                setError(null);
+                try {
+                  const n = await approveCleanQuestions(selectedImport.import.id);
+                  setNote(`已批量入库 ${n} 道题并更新搜索索引。`);
                   await onSaved();
-                })
-              }
+                } catch (err) {
+                  setError(String(err));
+                } finally {
+                  setBatchApproving(false);
+                }
+              }}
             >
-              一键通过 {counts.ok} 道正常题并入库
+              {batchApproving ? "正在批量入库并建索引…" : `一键通过 ${counts.ok} 道正常题并入库`}
             </button>
           )}
+          {batchApproving && (
+            <div className="inline-bar inline-bar-indeterminate" style={{ marginTop: 8 }}>
+              <span />
+            </div>
+          )}
           {note && <p className="status-ok caption">{note}</p>}
+          {error && <p className="status-error caption" role="alert">{error}</p>}
         </div>
         {queue.map((group) => (
           <div key={group.import.id}>
@@ -128,24 +235,15 @@ export function ImportReview({
                 <div className="status-error caption">{friendlyImportError(group.import.error_text)}</div>
               )}
             </div>
-            <button
-              className="btn"
-              type="button"
-              onClick={() =>
-                void previewDeleteImport(group.import.id).then(async (preview) => {
-                  const names = preview.exams.map((exam) => exam.title).join("、");
-                  const message = names
-                    ? `这次导入的题目正在这些试卷里使用：${names}。仍要删除整次导入吗？`
-                    : "删除这次导入的全部题目？可以用 ⌘Z 撤销。";
-                  if (!window.confirm(message)) return;
-                  const undo = await deleteImport(group.import.id, preview.exams.length > 0);
-                  window.dispatchEvent(new CustomEvent("apforge-undo", { detail: undo }));
-                  await onSaved();
-                })
-              }
-            >
-              删除这次导入
-            </button>
+            <div style={{ padding: "0 12px 6px" }}>
+              <button
+                className="btn"
+                type="button"
+                onClick={() => void requestDeleteImport(group.import.id)}
+              >
+                删除这次导入
+              </button>
+            </div>
             {group.items
               .filter((item) => filter === "all" || gradeOf(item) === filter)
               .filter((item) =>
@@ -189,37 +287,61 @@ export function ImportReview({
             <button
               className="btn"
               type="button"
-              onClick={() =>
-                void previewDeleteQuestion(selected.question.id).then(async (preview) => {
-                  const names = preview.exams.map((exam) => exam.title).join("、");
-                  const message = names
-                    ? `这道题正在这些试卷里使用：${names}。仍要删除吗？`
-                    : "删除这道题？可以用 ⌘Z 撤销。";
-                  if (!window.confirm(message)) return;
-                  const undo = await deleteQuestion(selected.question.id, preview.exams.length > 0);
-                  window.dispatchEvent(new CustomEvent("apforge-undo", { detail: undo }));
-                  await onSaved();
-                })
-              }
+              onClick={() => void requestDeleteQuestion(selected.question.id)}
             >
               删除这道题
             </button>
           </div>
         </aside>
       )}
+      <ConfirmDialog
+        open={!!pendingDelete}
+        title={pendingDelete?.title ?? ""}
+        message={pendingDelete?.message ?? ""}
+        confirmLabel="确认删除"
+        busy={deleting}
+        busyLabel="正在删除…"
+        onConfirm={() => void confirmPendingDelete()}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 }
 
 function OriginalPage({ importId, item }: { importId: number; item: ReviewItem }) {
   const [url, setUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
   useEffect(() => {
-    importSourceDataUrl(importId).then(setUrl).catch(() => setUrl(null));
+    let active = true;
+    setLoading(true);
+    setUrl(null);
+    importSourceDataUrl(importId)
+      .then((next) => {
+        if (active) setUrl(next);
+      })
+      .catch(() => {
+        if (active) setUrl(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [importId]);
+
   return (
     <div className="original-page">
       <h2>原页对照</h2>
-      {url ? (
+      {loading ? (
+        <div className="wizard-progress-box" role="status" style={{ marginBottom: 12 }}>
+          <div className="inline-bar inline-bar-indeterminate">
+            <span />
+          </div>
+          <p className="caption">正在读取原始 PDF 页面…</p>
+        </div>
+      ) : url ? (
         <PdfPreview dataUrl={url} label="原 PDF 页面" />
       ) : (
         <p className="caption">这份文件没有可显示的原页。下面是识别出的文字。</p>
@@ -240,6 +362,8 @@ function QuestionCard({
 }) {
   const [draft, setDraft] = useState<QuestionEdit>(toEdit(item));
   const [sourceOpen, setSourceOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [approving, setApproving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -249,6 +373,7 @@ function QuestionCard({
   }, [item.question.id]);
 
   async function save(next = draft) {
+    setSaving(true);
     setMessage(null);
     try {
       await saveQuestion(next);
@@ -256,6 +381,22 @@ function QuestionCard({
       setMessage(copy.saved);
     } catch (err) {
       setMessage(String(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function approve() {
+    setApproving(true);
+    setMessage(null);
+    try {
+      await approveQuestion(item.question.id);
+      await onSaved();
+      setMessage("已入库并建立搜索索引");
+    } catch (err) {
+      setMessage(String(err));
+    } finally {
+      setApproving(false);
     }
   }
 
@@ -337,21 +478,23 @@ function QuestionCard({
           ))}
         </select>
       </label>
+      {(saving || approving) && (
+        <div className="inline-bar inline-bar-indeterminate" style={{ marginBottom: 8 }}>
+          <span />
+        </div>
+      )}
       <div className="editor-actions">
-        <button className="btn" type="button" onClick={() => void save()}>
-          {copy.saveEdits}
+        <button className="btn" type="button" disabled={saving || approving} onClick={() => void save()}>
+          {saving ? "保存中…" : copy.saveEdits}
         </button>
         {item.question.status !== "approved" && (
           <button
             className="btn-prominent"
             type="button"
-            onClick={() =>
-              void approveQuestion(item.question.id)
-                .then(() => onSaved())
-                .catch((err) => setMessage(String(err)))
-            }
+            disabled={saving || approving}
+            onClick={() => void approve()}
           >
-            {glossary.approve}
+            {approving ? "入库中…" : glossary.approve}
           </button>
         )}
         {message && <span className="caption">{message}</span>}

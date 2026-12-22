@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "npm run test:frontend && npm run test:rust",
-    "test:frontend": "tsc --noEmit",
+    "test:frontend": "tsc --noEmit && node --test tests/frontend.test.ts",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml -- --test-threads=1",
     "fetch:tectonic": "bash scripts/fetch-tectonic.sh",
     "package:macos": "bash scripts/package-macos.sh"

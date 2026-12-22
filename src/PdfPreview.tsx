@@ -4,12 +4,26 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
-export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: string }) {
+export function PdfPreview({
+  dataUrl,
+  label,
+  loading = false,
+  loadingText = "正在读取试卷预览…",
+  emptyMessage = "生成预览后，这里会显示排好的试卷页。",
+}: {
+  dataUrl: string | null;
+  label: string;
+  loading?: boolean;
+  loadingText?: string;
+  emptyMessage?: string;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const docRef = useRef<pdfjs.PDFDocumentProxy | null>(null);
   const taskRef = useRef<pdfjs.PDFDocumentLoadingTask | null>(null);
   const [docReady, setDocReady] = useState(0);
+  const [decoding, setDecoding] = useState(false);
+  const [rendering, setRendering] = useState(false);
   const [page, setPage] = useState(1);
   const [pageCount, setPageCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -25,9 +39,11 @@ export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: 
     if (prevTask) void prevTask.destroy();
     if (!dataUrl) {
       setPageCount(0);
+      setDecoding(false);
       return;
     }
     let cancelled = false;
+    setDecoding(true);
     const loadingTask = pdfjs.getDocument({ data: dataUrlToBytes(dataUrl) });
     taskRef.current = loadingTask;
     (async () => {
@@ -42,6 +58,8 @@ export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: 
         setDocReady((n) => n + 1);
       } catch (err) {
         if (!cancelled) setError(String(err));
+      } finally {
+        if (!cancelled) setDecoding(false);
       }
     })();
     return () => {
@@ -81,6 +99,7 @@ export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: 
     let cancelled = false;
     let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
     const canvas = canvasRef.current;
+    setRendering(true);
     (async () => {
       try {
         const current = Math.min(page, doc.numPages);
@@ -111,6 +130,8 @@ export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: 
         if (!cancelled && !String(err).includes("RenderingCancelled")) {
           setError(String(err));
         }
+      } finally {
+        if (!cancelled) setRendering(false);
       }
     })();
     return () => {
@@ -119,18 +140,37 @@ export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: 
     };
   }, [docReady, page, width]);
 
-  if (!dataUrl) {
+  if (loading && !dataUrl) {
     return (
-      <div className="pdf-empty">
-        <p>生成预览后，这里会显示排好的试卷页。</p>
+      <div className="pdf-empty" role="status">
+        <div className="inline-bar inline-bar-indeterminate" style={{ maxWidth: 260, marginBottom: 8 }}>
+          <span />
+        </div>
+        <p className="caption">{loadingText}</p>
       </div>
     );
   }
 
+  if (!dataUrl) {
+    return (
+      <div className="pdf-empty">
+        <p>{emptyMessage}</p>
+      </div>
+    );
+  }
+
+  const busyStatus = loading
+    ? loadingText
+    : decoding
+      ? "正在解析 PDF 页面…"
+      : rendering
+        ? `正在渲染第 ${page} 页…`
+        : null;
+
   return (
     <div className="pdf-preview" aria-label={label}>
       <div className="pdf-toolbar">
-        <button className="btn" type="button" disabled={page <= 1} onClick={() => setPage((n) => n - 1)}>
+        <button className="btn" type="button" disabled={page <= 1 || decoding} onClick={() => setPage((n) => n - 1)}>
           上一页
         </button>
         <span className="caption">
@@ -139,12 +179,22 @@ export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: 
         <button
           className="btn"
           type="button"
-          disabled={!pageCount || page >= pageCount}
+          disabled={!pageCount || page >= pageCount || decoding}
           onClick={() => setPage((n) => n + 1)}
         >
           下一页
         </button>
+        {busyStatus && (
+          <span className="caption pdf-busy-label" role="status">
+            {busyStatus}
+          </span>
+        )}
       </div>
+      {busyStatus && (
+        <div className="inline-bar inline-bar-indeterminate" style={{ marginBottom: 8 }}>
+          <span />
+        </div>
+      )}
       {error && <p className="status-error">{error}</p>}
       <div className="pdf-sheet" ref={sheetRef}>
         <canvas ref={canvasRef} />
