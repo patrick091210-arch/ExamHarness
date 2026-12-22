@@ -990,6 +990,54 @@ fieldset.field input[type="radio"] {
   }
 }
 
+.bank-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+}
+
+.bank-search input {
+  flex: 1;
+  min-height: 36px;
+  font-size: 15px;
+}
+
+.skeleton-list {
+  padding: 12px;
+}
+
+.skeleton-row {
+  height: 52px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: var(--bg-selected);
+}
+
+.bank-detail-slide {
+  animation: slide-in 180ms ease-out;
+}
+
+@keyframes slide-in {
+  from { transform: translateX(16px); opacity: 0.4; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+@media (prefers-color-scheme: dark) {
+  .thumb,
+  .figure img,
+  .bank-detail img {
+    filter: brightness(0.88);
+    outline: 1px solid var(--separator);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bank-detail-slide {
+    animation: none;
+  }
+}
+
 .question-card .choice-line {
   display: flex;
   align-items: flex-start;

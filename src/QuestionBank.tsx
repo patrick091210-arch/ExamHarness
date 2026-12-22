@@ -58,6 +58,8 @@ export function QuestionBank({
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [bankQuery, setBankQuery] = useState(search);
+  const examples = ["求导的实际意义", "带图的简答题", "第 6 单元积分应用"];
 
   const selected = useMemo(
     () => hits.find((hit) => hit.question.id === selectedId)?.question ?? null,
@@ -66,7 +68,7 @@ export function QuestionBank({
 
   useEffect(() => {
     const query: BankSearchQuery = {
-      query: search,
+      query: bankQuery,
       subject_id: filters.subject_id,
       unit: filters.unit,
       kind: filters.kind,
@@ -100,7 +102,7 @@ export function QuestionBank({
       cancelled = true;
       window.clearTimeout(handle);
     };
-  }, [search, filters, sort, sortDir, reloadKey]);
+  }, [bankQuery, filters, sort, sortDir, reloadKey]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -121,7 +123,7 @@ export function QuestionBank({
     }
   }
 
-  const bankEmpty = !loading && hits.length === 0 && !search && filtersAreEmpty(filters);
+  const bankEmpty = !loading && hits.length === 0 && !bankQuery && filtersAreEmpty(filters);
 
   if (bankEmpty) {
     return (
@@ -135,17 +137,88 @@ export function QuestionBank({
   }
 
   return (
-    <div className={`bank-layout ${inspector ? "" : "inspector-hidden"}`}>
+    <div className={`bank-layout ${inspector && selected ? "detail-open" : "inspector-hidden"}`}>
       <div className="pane bank-table-pane">
+        <div className="bank-search">
+          <input
+            type="search"
+            value={bankQuery}
+            placeholder="描述你要找的题，例如：带 v-t 图像的第 3 单元选择题"
+            aria-label="描述你要找的题"
+            onChange={(e) => setBankQuery(e.target.value)}
+          />
+          <span className="caption">智能搜索</span>
+        </div>
+        <div className="chip-row">
+          <span className="caption">试试：</span>
+          {examples.map((example) => (
+            <button key={example} className="btn" type="button" onClick={() => setBankQuery(example)}>
+              {example}
+            </button>
+          ))}
+        </div>
+        <div className="chip-row">
+          <select
+            aria-label="科目"
+            value={filters.subject_id ?? ""}
+            onChange={(e) => setFilters({ ...filters, subject_id: e.target.value ? Number(e.target.value) : null })}
+          >
+            <option value="">科目</option>
+            {subjects.map((subject) => (
+              <option key={subject.id} value={subject.id}>{subject.name}</option>
+            ))}
+          </select>
+          <select
+            aria-label="题型"
+            value={filters.kind ?? ""}
+            onChange={(e) => setFilters({ ...filters, kind: e.target.value || null })}
+          >
+            <option value="">题型</option>
+            <option value="mcq">选择题</option>
+            <option value="frq">简答题</option>
+          </select>
+          <select
+            aria-label="单元"
+            value={filters.unit ?? ""}
+            onChange={(e) => setFilters({ ...filters, unit: e.target.value || null })}
+          >
+            <option value="">单元</option>
+            {units.map((unit) => (
+              <option key={unit} value={unit}>第 {unit} 单元</option>
+            ))}
+          </select>
+          <button
+            className="btn"
+            type="button"
+            aria-pressed={filters.has_image === true}
+            onClick={() => setFilters({ ...filters, has_image: filters.has_image ? null : true })}
+          >
+            有配图
+          </button>
+          {!filtersAreEmpty(filters) && (
+            <button className="btn" type="button" onClick={() => setFilters(EMPTY_FILTERS)}>
+              清除全部
+            </button>
+          )}
+        </div>
         {error && (
           <p className="status-error error-banner" role="alert">
             {error}
           </p>
         )}
-        {loading && <p className="caption bank-status">正在搜索…</p>}
+        {loading && (
+          <div className="skeleton-list" aria-hidden="true">
+            <div className="skeleton-row" />
+            <div className="skeleton-row" />
+            <div className="skeleton-row" />
+          </div>
+        )}
         {!loading && hits.length === 0 && (
           <div className="empty">
             <p>没有找到符合条件的题目。</p>
+            <button className="btn" type="button" onClick={() => { setBankQuery(""); setFilters(EMPTY_FILTERS); }}>
+              清除全部筛选
+            </button>
           </div>
         )}
         {hits.length > 0 && (
@@ -163,7 +236,6 @@ export function QuestionBank({
                   dir={sortDir}
                   onSort={toggleSort}
                 />
-                <SortHeader label="状态" column="status" sort={sort} dir={sortDir} onSort={toggleSort} />
               </tr>
             </thead>
             <tbody>
@@ -182,93 +254,9 @@ export function QuestionBank({
           </table>
         )}
       </div>
-      {inspector && (
-        <aside className="pane inspector-pane bank-inspector" aria-label="详情">
+      {inspector && selected && (
+        <aside className="pane inspector-pane bank-inspector bank-detail-slide" aria-label="详情">
           <div className="inspector-body">
-            <h2>筛选</h2>
-            <label className="field">
-              科目
-              <select
-                value={filters.subject_id ?? ""}
-                onChange={(e) =>
-                  setFilters({
-                    ...filters,
-                    subject_id: e.target.value ? Number(e.target.value) : null,
-                  })
-                }
-              >
-                <option value="">全部科目</option>
-                {subjects.map((subject) => (
-                  <option key={subject.id} value={subject.id}>
-                    {subject.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              题型
-              <select
-                value={filters.kind ?? ""}
-                onChange={(e) => setFilters({ ...filters, kind: e.target.value || null })}
-              >
-                <option value="">全部题型</option>
-                <option value="mcq">选择题</option>
-                <option value="frq">简答题</option>
-              </select>
-            </label>
-            <label className="field">
-              单元
-              <select
-                value={filters.unit ?? ""}
-                onChange={(e) => setFilters({ ...filters, unit: e.target.value || null })}
-              >
-                <option value="">全部单元</option>
-                {units.map((unit) => (
-                  <option key={unit} value={unit}>
-                    {unit}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              配图
-              <select
-                value={filters.has_image === null ? "" : filters.has_image ? "yes" : "no"}
-                onChange={(e) =>
-                  setFilters({
-                    ...filters,
-                    has_image: e.target.value === "" ? null : e.target.value === "yes",
-                  })
-                }
-              >
-                <option value="">不限</option>
-                <option value="yes">有配图</option>
-                <option value="no">无配图</option>
-              </select>
-            </label>
-            <label className="field">
-              难度
-              <select
-                value={filters.difficulty ?? ""}
-                onChange={(e) =>
-                  setFilters({
-                    ...filters,
-                    difficulty: e.target.value ? Number(e.target.value) : null,
-                  })
-                }
-              >
-                <option value="">不限难度</option>
-                {[1, 2, 3, 4, 5].map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button className="btn" type="button" onClick={() => setFilters(EMPTY_FILTERS)}>
-              清除全部
-            </button>
-
             {selected && (
               <BankInspector
                 question={selected}
@@ -362,18 +350,15 @@ function BankRow({
             alt={thumb.alt_text || "Question figure"}
           />
         ) : (
-          <span className="caption">No figure</span>
+          <span className="caption" />
         )}
       </td>
       <td className="stem-cell">
         <KatexPreview markdown={truncateStem(question.stem_md)} images={question.images} />
       </td>
-      <td>{question.kind.toUpperCase()}</td>
+      <td>{question.kind === "frq" ? "简答题" : "选择题"}</td>
       <td>{question.unit || "—"}</td>
       <td>{question.difficulty ?? "—"}</td>
-      <td>
-        <span className="status-ok">已入库</span>
-      </td>
     </tr>
   );
 }
