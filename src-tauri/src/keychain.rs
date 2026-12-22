@@ -1,8 +1,14 @@
 use crate::error::{AppError, AppResult};
+use once_cell::sync::Lazy;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 pub const SERVICE: &str = "app.apforge.desktop";
+
+/// Process-local cache for OS Keychain lookups so repeated UI reads (settings,
+/// search, onboarding) do not repeatedly hit macOS SecurityAgent IPC.
+static KEYCHAIN_CACHE: Lazy<Mutex<HashMap<String, Option<String>>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
 
 pub trait SecretStore: Send + Sync {
     fn set_secret(&self, account: &str, secret: &str) -> AppResult<()>;
@@ -36,27 +42,45 @@ impl SecretStore for OsKeychain {
             .map_err(|e| AppError::msg(format!("Keychain unavailable: {e}")))?;
         entry
             .set_password(secret)
-            .map_err(|e| AppError::msg(format!("Could not save the key: {e}")))
+            .map_err(|e| AppError::msg(format!("Could not save the key: {e}")))?;
+        if let Ok(mut cache) = KEYCHAIN_CACHE.lock() {
+            cache.insert(account.to_string(), Some(secret.to_string()));
+        }
+        Ok(())
     }
 
     fn get_secret(&self, account: &str) -> AppResult<Option<String>> {
         if let Some(value) = env_secret(account) {
             return Ok(Some(value));
         }
+        if let Ok(cache) = KEYCHAIN_CACHE.lock() {
+            if let Some(cached) = cache.get(account) {
+                return Ok(cached.clone());
+            }
+        }
         let entry = keyring::Entry::new(SERVICE, account)
             .map_err(|e| AppError::msg(format!("Keychain unavailable: {e}")))?;
-        match entry.get_password() {
-            Ok(value) => Ok(Some(value)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(err) => Err(AppError::msg(format!("Could not read the key: {err}"))),
+        let fetched = match entry.get_password() {
+            Ok(value) => Some(value),
+            Err(keyring::Error::NoEntry) => None,
+            Err(err) => return Err(AppError::msg(format!("Could not read the key: {err}"))),
+        };
+        if let Ok(mut cache) = KEYCHAIN_CACHE.lock() {
+            cache.insert(account.to_string(), fetched.clone());
         }
+        Ok(fetched)
     }
 
     fn delete_secret(&self, account: &str) -> AppResult<()> {
         let entry = keyring::Entry::new(SERVICE, account)
             .map_err(|e| AppError::msg(format!("Keychain unavailable: {e}")))?;
         match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(()) | Err(keyring::Error::NoEntry) => {
+                if let Ok(mut cache) = KEYCHAIN_CACHE.lock() {
+                    cache.insert(account.to_string(), None);
+                }
+                Ok(())
+            }
             Err(err) => Err(AppError::msg(format!("Could not remove the key: {err}"))),
         }
     }

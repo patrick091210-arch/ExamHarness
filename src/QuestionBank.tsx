@@ -97,7 +97,7 @@ export function QuestionBank({
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
-    }, 120);
+    }, 250);
     return () => {
       cancelled = true;
       window.clearTimeout(handle);
@@ -109,10 +109,18 @@ export function QuestionBank({
       setSimilar([]);
       return;
     }
+    let cancelled = false;
     similarQuestions(selectedId)
-      .then(setSimilar)
-      .catch(() => setSimilar([]));
-  }, [selectedId, hits]);
+      .then((next) => {
+        if (!cancelled) setSimilar(next);
+      })
+      .catch(() => {
+        if (!cancelled) setSimilar([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, reloadKey]);
 
   function toggleSort(column: string) {
     if (sort === column) {

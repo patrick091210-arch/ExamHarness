@@ -37,13 +37,16 @@ impl EventSink for TauriSink {
         use tauri::{Emitter, Manager};
         let _ = self.app.emit(EVENT_NAME, event);
         if let Some(window) = self.app.get_webview_window("main") {
-            let progress = if event.status.is_terminal() {
-                None
+            let (status, progress) = if event.status.is_terminal() {
+                (tauri::window::ProgressBarStatus::None, None)
             } else {
-                Some(event.progress_pct.round().clamp(0.0, 100.0) as u64)
+                (
+                    tauri::window::ProgressBarStatus::Normal,
+                    Some(event.progress_pct.round().clamp(0.0, 100.0) as u64),
+                )
             };
             let _ = window.set_progress_bar(tauri::window::ProgressBarState {
-                status: Some(tauri::window::ProgressBarStatus::Normal),
+                status: Some(status),
                 progress,
             });
             let background = !window.is_focused().unwrap_or(true);
@@ -162,6 +165,99 @@ impl TaskRegistry {
             },
         );
         token
+    }
+
+    /// Registers a task with an initial `Pending` snapshot so `list_tasks` and
+    /// `waitForTask` can observe it immediately before the worker thread starts.
+    pub fn register_pending(&self, task_id: &str, task_type: TaskType, total_stages: u8) -> CancelToken {
+        let token = self.register(task_id);
+        let initial = TaskProgressEvent {
+            task_id: task_id.to_string(),
+            task_type,
+            seq: 0,
+            stage_id: "pending".into(),
+            stage_label: "准备开始".into(),
+            stage_index: 0,
+            total_stages,
+            status: TaskStatus::Pending,
+            progress_pct: 0.0,
+            current_item: None,
+            total_items: None,
+            item_unit: None,
+            attempt: None,
+            max_attempts: None,
+            heartbeat: false,
+            live_message: "正在准备任务…".into(),
+            technical_detail: None,
+            elapsed_ms: 0,
+            recoverable_error: None,
+            summary: None,
+        };
+        if let Ok(mut map) = self.inner.lock() {
+            if let Some(entry) = map.get_mut(task_id) {
+                entry.latest = Some(initial);
+            }
+        }
+        token
+    }
+
+    /// Emits a terminal `Failed` event if a worker panicked or exited without
+    /// publishing a terminal state, preventing UI waiters from hanging forever.
+    pub fn ensure_terminal_on_exit(&self, task_id: &str, task_type: TaskType, detail: &str) {
+        let should_fail = {
+            let map = self.inner.lock().unwrap();
+            map.get(task_id)
+                .map(|entry| {
+                    entry
+                        .latest
+                        .as_ref()
+                        .map(|ev| !ev.status.is_terminal())
+                        .unwrap_or(true)
+                })
+                .unwrap_or(false)
+        };
+        if !should_fail {
+            return;
+        }
+        let (seq, stage_id, stage_label, stage_index, total_stages, pct) = {
+            let map = self.inner.lock().unwrap();
+            let entry = map.get(task_id);
+            let prev = entry.and_then(|e| e.latest.as_ref());
+            (
+                prev.map(|e| e.seq + 1).unwrap_or(1),
+                prev.map(|e| e.stage_id.clone())
+                    .unwrap_or_else(|| "error".into()),
+                prev.map(|e| e.stage_label.clone())
+                    .unwrap_or_else(|| "任务异常中断".into()),
+                prev.map(|e| e.stage_index).unwrap_or(0),
+                prev.map(|e| e.total_stages).unwrap_or(1),
+                entry.map(|e| e.last_pct).unwrap_or(0.0),
+            )
+        };
+        let err = AppError::msg(detail);
+        let recoverable = classify(&err, None);
+        self.publish(TaskProgressEvent {
+            task_id: task_id.to_string(),
+            task_type,
+            seq,
+            stage_id,
+            stage_label,
+            stage_index,
+            total_stages,
+            status: TaskStatus::Failed,
+            progress_pct: pct,
+            current_item: None,
+            total_items: None,
+            item_unit: None,
+            attempt: None,
+            max_attempts: None,
+            heartbeat: false,
+            live_message: recoverable.friendly_message.clone(),
+            technical_detail: Some(detail.to_string()),
+            elapsed_ms: 0,
+            recoverable_error: Some(recoverable),
+            summary: None,
+        });
     }
 
     pub fn cancel_token(&self, task_id: &str) -> Option<CancelToken> {

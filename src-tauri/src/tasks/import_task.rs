@@ -173,20 +173,16 @@ fn run_stages(
     let parser = build_parser_for(lib, secrets)?;
     let cancel_flag = ctx.cancel.clone();
     let recognize_started = std::time::Instant::now();
+    let wait_registry = ctx.registry.clone();
+    let wait_id = ctx.id.clone();
     // The parser calls back on this thread between polls, so each tick is
     // emitted immediately with the real page counts and elapsed time.
-    let ctx_ptr = ctx as *mut TaskContext;
     let parsed = {
         let cancel = || cancel_flag.is_cancelled();
+        let wait_more = || wait_registry.take_wait_more(&wait_id);
         let mut on_tick = |tick: crate::adapters::ParseTick| {
-            // SAFETY: parse_file_with calls this on the same thread and does
-            // not use ctx; the pointer is only used during that call.
-            let ctx = unsafe { &mut *ctx_ptr };
             emit_parse_tick(ctx, &tick, recognize_started.elapsed().as_secs());
         };
-        let wait_registry = ctx.registry.clone();
-        let wait_id = ctx.id.clone();
-        let wait_more = || wait_registry.take_wait_more(&wait_id);
         parser.parse_file_with_wait(source, &partial, &mut on_tick, &cancel, &wait_more)?
     };
     let pages = page_count(&parsed);
@@ -227,11 +223,9 @@ fn run_stages(
     *service_hint = Some("lmstudio");
     let splitter = build_splitter_for(lib, secrets)?;
     let cancel_flag = ctx.cancel.clone();
-    let ctx_ptr = ctx as *mut TaskContext;
     let split = {
         let cancel = || cancel_flag.is_cancelled();
         let mut on_chunk = |done: u32, total: u32, found: u32| {
-            let ctx = unsafe { &mut *ctx_ptr };
             ctx.progress_items(
                 done,
                 total.max(1),

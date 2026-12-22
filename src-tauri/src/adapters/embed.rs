@@ -12,8 +12,8 @@ pub struct LiveEmbedder {
     pub requires_key: bool,
 }
 
-impl EmbeddingProvider for LiveEmbedder {
-    fn embed(&self, texts: &[String]) -> AppResult<Vec<Vec<f32>>> {
+impl LiveEmbedder {
+    pub fn embed_with_timeout(&self, texts: &[String], timeout: Duration) -> AppResult<Vec<Vec<f32>>> {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
@@ -23,7 +23,7 @@ impl EmbeddingProvider for LiveEmbedder {
             ));
         }
         let endpoint = require_endpoint(&self.endpoint, "embedding")?;
-        let client = blocking_client(Duration::from_secs(120))?;
+        let client = blocking_client(timeout)?;
         let url = embeddings_url(&endpoint);
         let mut request = client.post(url).json(&json!({
             "model": self.model,
@@ -34,6 +34,12 @@ impl EmbeddingProvider for LiveEmbedder {
         }
         let response: Value = read_json(request.send()?)?;
         parse_embeddings_response(&response, texts.len(), self.dimensions)
+    }
+}
+
+impl EmbeddingProvider for LiveEmbedder {
+    fn embed(&self, texts: &[String]) -> AppResult<Vec<Vec<f32>>> {
+        self.embed_with_timeout(texts, Duration::from_secs(120))
     }
 
     fn dimensions(&self) -> usize {

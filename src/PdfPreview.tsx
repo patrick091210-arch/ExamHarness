@@ -7,30 +7,75 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
+  const docRef = useRef<pdfjs.PDFDocumentProxy | null>(null);
+  const taskRef = useRef<pdfjs.PDFDocumentLoadingTask | null>(null);
+  const [docReady, setDocReady] = useState(0);
   const [page, setPage] = useState(1);
   const [pageCount, setPageCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [width, setWidth] = useState(0);
 
+  // Decode the PDF document once per dataUrl and destroy the loading task when replaced.
   useEffect(() => {
     setPage(1);
+    setError(null);
+    const prevTask = taskRef.current;
+    taskRef.current = null;
+    docRef.current = null;
+    if (prevTask) void prevTask.destroy();
+    if (!dataUrl) {
+      setPageCount(0);
+      return;
+    }
+    let cancelled = false;
+    const loadingTask = pdfjs.getDocument({ data: dataUrlToBytes(dataUrl) });
+    taskRef.current = loadingTask;
+    (async () => {
+      try {
+        const doc = await loadingTask.promise;
+        if (cancelled) {
+          void loadingTask.destroy();
+          return;
+        }
+        docRef.current = doc;
+        setPageCount(doc.numPages);
+        setDocReady((n) => n + 1);
+      } catch (err) {
+        if (!cancelled) setError(String(err));
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (taskRef.current === loadingTask) {
+        taskRef.current = null;
+        docRef.current = null;
+      }
+      void loadingTask.destroy();
+    };
   }, [dataUrl]);
 
   useEffect(() => {
     const node = sheetRef.current;
     if (!node) return;
+    let timer = 0;
     const observer = new ResizeObserver((entries) => {
       const next = Math.floor(entries[0]?.contentRect.width ?? 0);
-      setWidth(next);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        setWidth((prev) => (Math.abs(prev - next) >= 4 ? next : prev));
+      }, 120);
     });
     observer.observe(node);
     setWidth(Math.floor(node.clientWidth));
-    return () => observer.disconnect();
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
   }, [dataUrl]);
 
   useEffect(() => {
-    if (!dataUrl || !canvasRef.current || width < 80) {
-      if (!dataUrl) setPageCount(0);
+    const doc = docRef.current;
+    if (!doc || !canvasRef.current || width < 80) {
       return;
     }
     let cancelled = false;
@@ -38,10 +83,6 @@ export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: 
     const canvas = canvasRef.current;
     (async () => {
       try {
-        const bytes = dataUrlToBytes(dataUrl);
-        const doc = await pdfjs.getDocument({ data: bytes }).promise;
-        if (cancelled) return;
-        setPageCount(doc.numPages);
         const current = Math.min(page, doc.numPages);
         const pdfPage = await doc.getPage(current);
         if (cancelled) return;
@@ -67,14 +108,16 @@ export function PdfPreview({ dataUrl, label }: { dataUrl: string | null; label: 
         await renderTask.promise;
         if (!cancelled) setError(null);
       } catch (err) {
-        if (!cancelled) setError(String(err));
+        if (!cancelled && !String(err).includes("RenderingCancelled")) {
+          setError(String(err));
+        }
       }
     })();
     return () => {
       cancelled = true;
       renderTask?.cancel();
     };
-  }, [dataUrl, page, width]);
+  }, [docReady, page, width]);
 
   if (!dataUrl) {
     return (

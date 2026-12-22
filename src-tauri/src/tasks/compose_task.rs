@@ -41,12 +41,10 @@ pub fn run_compose_task(
         ctx.begin_stage(4, "typeset", "生成高清 PDF 试卷", 50.0, 45.0, "正在排版学生卷");
         ctx.heartbeat("正在排版，请稍候");
         let cancel_flag = ctx.cancel.clone();
-        let ctx_ptr = &mut ctx as *mut TaskContext;
         let repairs: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
         let outcome = {
             let cancel = || cancel_flag.is_cancelled();
             let mut on_tick = |tick: crate::compile::CompileTick| {
-                let ctx = unsafe { &mut *ctx_ptr };
                 if tick.repair {
                     repairs.borrow_mut().push(tick.message.clone());
                     ctx.retrying(tick.attempt, 3, &tick.message);
@@ -98,11 +96,9 @@ pub fn run_export_task(
         if cancel_flag.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        let ctx_ptr = &mut ctx as *mut TaskContext;
         let outcome = {
             let cancel = || cancel_flag.is_cancelled();
             let mut on_tick = |tick: crate::compile::CompileTick| {
-                let ctx = unsafe { &mut *ctx_ptr };
                 if tick.repair {
                     ctx.retrying(tick.attempt, 3, &tick.message);
                 } else {
@@ -161,12 +157,10 @@ pub fn run_compile_task(
         ctx.begin_stage(4, "typeset", "生成高清 PDF 试卷", 50.0, 45.0, "正在排版学生卷");
         ctx.heartbeat("正在排版，请稍候");
         let cancel_flag = ctx.cancel.clone();
-        let ctx_ptr = &mut ctx as *mut TaskContext;
         let repairs: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
         let outcome = {
             let cancel = || cancel_flag.is_cancelled();
             let mut on_tick = |tick: crate::compile::CompileTick| {
-                let ctx = unsafe { &mut *ctx_ptr };
                 if tick.repair {
                     repairs.borrow_mut().push(tick.message.clone());
                     ctx.retrying(tick.attempt, 3, &tick.message);

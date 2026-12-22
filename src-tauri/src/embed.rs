@@ -185,9 +185,43 @@ pub fn embed_questions(
 }
 
 pub fn embed_query(lib: &Library, secrets: &dyn SecretStore, query: &str) -> AppResult<Vec<f32>> {
-    let embedder = build_embedder(lib, secrets)?;
-    lib.ensure_embedding_space(embedder.dimensions(), embedder.model_name())?;
-    let mut vectors = embedder.embed(&[query.to_string()])?;
+    embed_query_with_timeout(lib, secrets, query, std::time::Duration::from_secs(15))
+}
+
+pub fn embed_query_with_timeout(
+    lib: &Library,
+    secrets: &dyn SecretStore,
+    query: &str,
+    timeout: std::time::Duration,
+) -> AppResult<Vec<f32>> {
+    let mode = lib
+        .get_setting("adapter_mode")?
+        .unwrap_or_else(|| "mock".into());
+    let model = active_model_name(lib)?;
+    let dims = dimensions_for(&model);
+    if mode == "mock" || model == "mock-embed" {
+        let embedder = MockEmbedder { dimensions: dims };
+        lib.ensure_embedding_space(embedder.dimensions(), embedder.model_name())?;
+        let mut vectors = embedder.embed(&[query.to_string()])?;
+        return vectors
+            .pop()
+            .ok_or_else(|| AppError::msg("The embedding adapter returned no query vector."));
+    }
+    let endpoint = lib
+        .get_setting("embedding_endpoint")?
+        .unwrap_or_else(|| default_endpoint_for(&model).into());
+    let api_key = secrets
+        .get_secret(embedding_account())?
+        .unwrap_or_default();
+    let live = LiveEmbedder {
+        endpoint: endpoint.clone(),
+        model: model.clone(),
+        api_key,
+        dimensions: dims,
+        requires_key: requires_key(&model, &endpoint),
+    };
+    lib.ensure_embedding_space(live.dimensions(), live.model_name())?;
+    let mut vectors = live.embed_with_timeout(&[query.to_string()], timeout)?;
     vectors
         .pop()
         .ok_or_else(|| AppError::msg("The embedding adapter returned no query vector."))
