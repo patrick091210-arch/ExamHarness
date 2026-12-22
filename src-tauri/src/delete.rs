@@ -16,11 +16,24 @@ pub struct DeletePreview {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedExamItem {
+    pub exam_id: i64,
+    pub section_id: Option<i64>,
+    pub question_id: i64,
+    pub sort_order: i64,
+    pub points: Option<f64>,
+    pub reason: Option<String>,
+    pub slot: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeleteUndo {
     pub question_ids: Vec<i64>,
     pub previous_status: Vec<(i64, String)>,
     pub import_id: Option<i64>,
     pub import_status: Option<String>,
+    #[serde(default)]
+    pub removed_exam_items: Vec<SavedExamItem>,
 }
 
 pub fn preview_question(lib: &Library, question_id: i64) -> AppResult<DeletePreview> {
@@ -51,7 +64,9 @@ pub fn delete_question(lib: &Library, question_id: i64, force: bool) -> AppResul
         params![question_id],
         |r| r.get(0),
     )?;
+    let mut removed_exam_items = Vec::new();
     if force {
+        removed_exam_items = snapshot_exam_items(lib, question_id)?;
         lib.conn.execute(
             "DELETE FROM exam_items WHERE question_id = ?1",
             params![question_id],
@@ -64,6 +79,7 @@ pub fn delete_question(lib: &Library, question_id: i64, force: bool) -> AppResul
         previous_status: vec![(question_id, status)],
         import_id: None,
         import_status: None,
+        removed_exam_items,
     })
 }
 
@@ -78,6 +94,7 @@ pub fn delete_import(lib: &Library, import_id: i64, force: bool) -> AppResult<De
         |r| r.get(0),
     )?;
     let mut previous = Vec::new();
+    let mut removed_exam_items = Vec::new();
     for id in &preview.question_ids {
         let status: String = lib.conn.query_row(
             "SELECT status FROM questions WHERE id = ?1",
@@ -86,6 +103,7 @@ pub fn delete_import(lib: &Library, import_id: i64, force: bool) -> AppResult<De
         )?;
         previous.push((*id, status));
         if force {
+            removed_exam_items.extend(snapshot_exam_items(lib, *id)?);
             lib.conn
                 .execute("DELETE FROM exam_items WHERE question_id = ?1", params![id])?;
         }
@@ -98,6 +116,7 @@ pub fn delete_import(lib: &Library, import_id: i64, force: bool) -> AppResult<De
         previous_status: previous,
         import_id: Some(import_id),
         import_status: Some(import_status),
+        removed_exam_items,
     })
 }
 
@@ -106,10 +125,58 @@ pub fn restore(lib: &Library, undo: &DeleteUndo) -> AppResult<()> {
         lib.set_question_status(*id, status)?;
         lib.index_question_public(*id)?;
     }
+    for item in &undo.removed_exam_items {
+        let _ = lib.conn.execute(
+            "INSERT OR IGNORE INTO exam_items(exam_id, section_id, question_id, sort_order, points, reason, slot)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                item.exam_id,
+                item.section_id,
+                item.question_id,
+                item.sort_order,
+                item.points,
+                item.reason,
+                item.slot
+            ],
+        );
+    }
     if let (Some(import_id), Some(status)) = (undo.import_id, undo.import_status.as_deref()) {
         lib.set_import_status(import_id, status, None, false)?;
     }
     Ok(())
+}
+
+pub fn restore_with_embeddings(
+    lib: &Library,
+    secrets: &dyn crate::keychain::SecretStore,
+    undo: &DeleteUndo,
+) -> AppResult<()> {
+    restore(lib, undo)?;
+    for (id, status) in &undo.previous_status {
+        if status == "approved" {
+            let _ = crate::embed::embed_question(lib, secrets, *id);
+        }
+    }
+    Ok(())
+}
+
+fn snapshot_exam_items(lib: &Library, question_id: i64) -> AppResult<Vec<SavedExamItem>> {
+    let mut stmt = lib.conn.prepare(
+        "SELECT exam_id, section_id, question_id, sort_order, points, reason, slot
+         FROM exam_items WHERE question_id = ?1",
+    )?;
+    let rows = stmt.query_map(params![question_id], |r| {
+        Ok(SavedExamItem {
+            exam_id: r.get(0)?,
+            section_id: r.get(1)?,
+            question_id: r.get(2)?,
+            sort_order: r.get(3)?,
+            points: r.get(4)?,
+            reason: r.get(5)?,
+            slot: r.get(6)?,
+        })
+    })?;
+    Ok(rows.filter_map(|r| r.ok()).collect())
 }
 
 fn drop_indexes(lib: &Library, question_id: i64) -> AppResult<()> {

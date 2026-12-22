@@ -252,10 +252,11 @@ fn compile_variant(
             return Err(AppError::Cancelled);
         }
         source = repaired?;
+        let (before_excerpt, after_excerpt) = diff_excerpt(&before, &source);
         repaired_notes.push(crate::models::RepairNote {
             question_number: qn,
-            before: excerpt_change(&before),
-            after: excerpt_change(&source),
+            before: before_excerpt,
+            after: after_excerpt,
         });
     }
     restore_preview(&dest, &previous);
@@ -492,10 +493,43 @@ fn markdown_still_broken(source: &str) -> bool {
     source.matches('{').count() != source.matches('}').count() || source.matches('$').count() % 2 == 1
 }
 
+fn diff_excerpt(before: &str, after: &str) -> (String, String) {
+    let b_lines: Vec<&str> = before.lines().collect();
+    let a_lines: Vec<&str> = after.lines().collect();
+    for (b, a) in b_lines.iter().zip(a_lines.iter()) {
+        if b != a {
+            return (
+                b.chars().take(200).collect(),
+                a.chars().take(200).collect(),
+            );
+        }
+    }
+    if b_lines.len() != a_lines.len() {
+        let idx = b_lines.len().min(a_lines.len());
+        return (
+            b_lines
+                .get(idx)
+                .copied()
+                .unwrap_or("")
+                .chars()
+                .take(200)
+                .collect(),
+            a_lines
+                .get(idx)
+                .copied()
+                .unwrap_or("")
+                .chars()
+                .take(200)
+                .collect(),
+        );
+    }
+    (excerpt_change(before), excerpt_change(after))
+}
+
 fn excerpt_change(source: &str) -> String {
     source
         .lines()
-        .find(|line| line.contains("dfrac") || line.contains("frac") || line.contains("frac"))
+        .find(|line| line.contains("dfrac") || line.contains("frac"))
         .unwrap_or_else(|| source.lines().find(|line| line.contains('$')).unwrap_or(""))
         .chars()
         .take(160)

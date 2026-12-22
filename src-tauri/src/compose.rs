@@ -38,10 +38,26 @@ pub fn parse_natural_language(lib: &Library, text: &str) -> AppResult<ExamBluepr
             break;
         }
     }
-    if lower.contains("calculus bc") || lower.contains("calc bc") {
+    if lower.contains("calculus bc") || lower.contains("calc bc") || lower.contains("微积分 bc") || lower.contains("微积分bc") {
         subject_code = "CALC_BC".into();
-    } else if lower.contains("calculus ab") || lower.contains("calc ab") {
+    } else if lower.contains("calculus ab") || lower.contains("calc ab") || lower.contains("微积分 ab") || lower.contains("微积分ab") {
         subject_code = "CALC_AB".into();
+    } else if lower.contains("物理 c 力学") || lower.contains("物理c力学") {
+        subject_code = "PHYSICS_C_MECH".into();
+    } else if lower.contains("物理 c 电磁") || lower.contains("电磁") {
+        subject_code = "PHYSICS_C_EM".into();
+    } else if lower.contains("物理 1") || lower.contains("物理1") {
+        subject_code = "PHYSICS_1".into();
+    } else if lower.contains("化学") {
+        subject_code = "CHEM".into();
+    } else if lower.contains("生物") {
+        subject_code = "BIO".into();
+    } else if lower.contains("美国史") || lower.contains("美国历史") {
+        subject_code = "US_HISTORY".into();
+    } else if lower.contains("英语语言") {
+        subject_code = "ENG_LANG".into();
+    } else if lower.contains("统计") {
+        subject_code = "STATS".into();
     }
 
     let mut units = Vec::new();
@@ -64,23 +80,59 @@ pub fn parse_natural_language(lib: &Library, text: &str) -> AppResult<ExamBluepr
             }
         }
     }
+    if units.is_empty() {
+        if let Ok(re) = regex::Regex::new(r"第\s*([0-9、,，\s]+)\s*单元") {
+            if let Some(cap) = re.captures(text) {
+                for part in cap[1].split(|c: char| !c.is_ascii_digit()) {
+                    if !part.is_empty() && part.len() <= 2 {
+                        units.push(part.to_string());
+                    }
+                }
+            }
+        }
+    }
     units.sort();
     units.dedup();
 
-    let mcq_count =
-        capture_count(&lower, &["mcq", "multiple choice", "multiple-choice"], true).unwrap_or(2);
-    let frq_count =
-        capture_count(&lower, &["frq", "free response", "free-response"], true).unwrap_or(1);
-    let difficulty = capture_count(&lower, &["difficulty"], false);
-    let time_limit_minutes = capture_count(&lower, &["minute", "minutes", "min"], true);
+    let mcq_count = capture_count(
+        &lower,
+        &["mcq", "multiple choice", "multiple-choice", "道选择题", "选择题"],
+        true,
+    )
+    .unwrap_or(2);
+    let frq_count = capture_count(
+        &lower,
+        &["frq", "free response", "free-response", "道简答题", "道大题", "简答题", "大题"],
+        true,
+    )
+    .unwrap_or(1);
+    let difficulty = capture_count(&lower, &["difficulty", "难度"], false).or_else(|| {
+        if text.contains("偏难") || text.contains("较难") {
+            Some(4)
+        } else if text.contains("容易") || text.contains("简单") {
+            Some(2)
+        } else if text.contains("中等") {
+            Some(3)
+        } else {
+            None
+        }
+    });
+    let time_limit_minutes =
+        capture_count(&lower, &["minute", "minutes", "min", "分钟"], true);
     let must_include_figures = lower.contains("figure")
         || lower.contains("graph")
         || lower.contains("diagram")
-        || lower.contains("image");
+        || lower.contains("image")
+        || text.contains("有图")
+        || text.contains("带图")
+        || text.contains("配图");
     let exclude_recent = lower.contains("exclude recent")
         || lower.contains("no recent")
         || lower.contains("not recent")
-        || lower.contains("older items");
+        || lower.contains("older items")
+        || text.contains("排除最近")
+        || text.contains("不用最近")
+        || text.contains("不要最近");
 
     let mut blueprint = ExamBlueprint {
         title: String::new(),
@@ -138,15 +190,25 @@ fn capture_count(text: &str, labels: &[&str], number_first: bool) -> Option<i64>
 }
 
 fn default_title(blueprint: &ExamBlueprint) -> String {
+    // Keep exam titles in ASCII/English so every TeX engine (Tectonic,
+    // pdflatex, XeLaTeX) renders them reliably without requiring CJK fonts.
     let subject = match blueprint.subject_code.as_str() {
-        "CALC_BC" => "AP 微积分 BC",
-        "CALC_AB" => "AP 微积分 AB",
+        "CALC_BC" => "AP Calculus BC",
+        "CALC_AB" => "AP Calculus AB",
+        "PHYSICS_C_MECH" => "AP Physics C: Mechanics",
+        "PHYSICS_C_EM" => "AP Physics C: E&M",
+        "PHYSICS_1" => "AP Physics 1",
+        "CHEM" => "AP Chemistry",
+        "BIO" => "AP Biology",
+        "US_HISTORY" => "AP US History",
+        "ENG_LANG" => "AP English Language",
+        "STATS" => "AP Statistics",
         other => other,
     };
     if blueprint.units.is_empty() {
-        format!("{subject} · 练习卷")
+        format!("{subject} Practice Exam")
     } else {
-        format!("{subject} · 第 {} 单元练习卷", blueprint.units.join("、"))
+        format!("{subject} -- Unit {} Practice Exam", blueprint.units.join(", "))
     }
 }
 

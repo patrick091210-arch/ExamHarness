@@ -26,22 +26,45 @@ pub fn run_qa(lib: &Library, exam: &ExamRecord) -> AppResult<QaReport> {
 }
 
 fn latex_syntax(source: &str, issues: &mut Vec<QaIssue>) {
-    if source.matches('$').count() % 2 == 1 {
-        issues.push(issue("latex-syntax", "试卷源码里的公式符号 $ 没有成对出现。", None));
-    }
+    // Scan with escape awareness so `\{`, `\}`, `\$`, `\\`, and `%` comments
+    // are not miscounted as unmatched delimiters or braces.
+    let mut dollars = 0usize;
     let mut depth = 0i32;
-    for ch in source.chars() {
-        if ch == '{' {
-            depth += 1;
-        } else if ch == '}' {
-            depth -= 1;
-            if depth < 0 {
-                issues.push(issue("latex-syntax", "试卷源码里有多余的右花括号。", None));
+    let mut extra_close = false;
+    for line in source.lines() {
+        let mut chars = line.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '%' {
                 break;
             }
+            if ch == '\\' {
+                // Consume the escaped character (`\\`, `\{`, `\}`, `\$`, `\%`, etc.).
+                let _ = chars.next();
+                continue;
+            }
+            match ch {
+                '$' => dollars += 1,
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth < 0 {
+                        extra_close = true;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if extra_close {
+            break;
         }
     }
-    if depth != 0 {
+    if dollars % 2 == 1 {
+        issues.push(issue("latex-syntax", "试卷源码里的公式符号 $ 没有成对出现。", None));
+    }
+    if extra_close {
+        issues.push(issue("latex-syntax", "试卷源码里有多余的右花括号。", None));
+    } else if depth != 0 {
         issues.push(issue("latex-syntax", "试卷源码里的花括号没有成对出现。", None));
     }
     if source.matches("\\begin{").count() != source.matches("\\end{").count() {
