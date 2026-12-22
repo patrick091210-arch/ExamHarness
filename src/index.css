@@ -813,6 +813,43 @@ fieldset.field input[type="radio"] {
   z-index: 20;
 }
 
+.sample-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 16px;
+  background: var(--bg-selected);
+}
+
+.launch-cards {
+  width: min(920px, calc(100% - 48px));
+}
+
+.launch-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.launch-card {
+  border: 1px solid var(--separator);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--bg-content);
+  min-height: 160px;
+}
+
+.launch-card h2 {
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+
+.wizard.launch-cards {
+  width: min(920px, calc(100% - 48px));
+}
+
 .wizard {
   width: min(480px, calc(100% - 32px));
   background: var(--bg-content);
