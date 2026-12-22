@@ -1,4 +1,3 @@
-use crate::compile::compile_exam;
 use crate::db::Library;
 use crate::error::{AppError, AppResult};
 use crate::keychain::SecretStore;
@@ -47,7 +46,21 @@ pub fn export_exam_with(
             "Compile the exam before export. The compile log names the first error.",
         ));
     }
-    let rendered = render_exam(lib, &exam)?;
+    // Preserve the exact .tex files that succeeded during compilation (including
+    // any automatic LaTeX repairs) rather than overwriting them with an unrepaired render.
+    let work_dir = lib.root.join("compiles").join(&exam.uuid);
+    let student_tex = work_dir.join("student.tex");
+    let teacher_tex = work_dir.join("teacher.tex");
+    let (student_tex, teacher_tex, figures_dir) = if student_tex.exists() && teacher_tex.exists() {
+        (student_tex, teacher_tex, work_dir.join("figures"))
+    } else {
+        let rendered = render_exam(lib, &exam)?;
+        (
+            rendered.student_tex,
+            rendered.teacher_tex,
+            rendered.work_dir.join("figures"),
+        )
+    };
     let export_dir = lib.root.join("exports").join(&exam.uuid);
     fs::create_dir_all(&export_dir)?;
     let student_src = lib
@@ -68,12 +81,11 @@ pub fn export_exam_with(
     let mut zip = ZipWriter::new(file);
     let opts = SimpleFileOptions::default();
     zip.start_file("student.tex", opts)?;
-    zip.write_all(&fs::read(&rendered.student_tex)?)?;
+    zip.write_all(&fs::read(&student_tex)?)?;
     zip.start_file("teacher.tex", opts)?;
-    zip.write_all(&fs::read(&rendered.teacher_tex)?)?;
-    let figures = rendered.work_dir.join("figures");
-    if figures.exists() {
-        for entry in fs::read_dir(&figures)? {
+    zip.write_all(&fs::read(&teacher_tex)?)?;
+    if figures_dir.exists() {
+        for entry in fs::read_dir(&figures_dir)? {
             let entry = entry?;
             if entry.file_type()?.is_file() {
                 let name = format!("figures/{}", entry.file_name().to_string_lossy());

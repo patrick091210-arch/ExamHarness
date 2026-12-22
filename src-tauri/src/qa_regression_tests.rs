@@ -193,7 +193,7 @@ fn migration_rebuilds_a_legacy_contentless_fts_index() {
         .conn
         .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
 }
 
 #[test]
@@ -673,4 +673,227 @@ fn task_registry_pending_and_panic_guard_prevent_hang() {
         .as_deref()
         .unwrap_or("")
         .contains("simulated worker panic"));
+}
+
+// ---------- PR 2 core data / QA / export / migration regressions ----------
+
+#[test]
+fn saving_edited_question_with_extract_dir_preserves_existing_images() {
+    let (dir, lib, secrets) = open_temp_lib();
+    let import_id = mock_import(&lib, &secrets, dir.path());
+    let items = lib.review_items_for_import(import_id).unwrap();
+    let frq = items
+        .iter()
+        .find(|i| i.question.kind == "frq" && i.question.stem_md.contains("apforge://image/"))
+        .expect("fixture FRQ has rewritten apforge://image/ ref");
+    let original_non_missing = frq.question.images.iter().filter(|i| !i.missing).count();
+    assert!(original_non_missing >= 1);
+
+    let extract = crate::ingest::extract_dir_for(&lib, import_id);
+    // Remove only the missing image ref while keeping the existing apforge://image/{id} ref.
+    let updated_stem = frq
+        .question
+        .stem_md
+        .replace("![Missing lab photo](images/missing-lab.png)", "");
+    crate::ingest::save_edit(
+        &lib,
+        &QuestionEdit {
+            id: frq.question.id,
+            subject_id: frq.question.subject_id,
+            kind: frq.question.kind.clone(),
+            stem_md: updated_stem,
+            choices: frq.question.choices.clone(),
+            answer_key: frq.question.answer_key.clone(),
+            scoring_notes_md: frq.question.scoring_notes_md.clone(),
+            explanation_md: frq.question.explanation_md.clone(),
+            unit: frq.question.unit.clone(),
+            skill: frq.question.skill.clone(),
+            difficulty: frq.question.difficulty,
+            tags: frq.question.tags.clone(),
+            source_year: frq.question.source_year,
+            alt_text: None,
+        },
+        Some(extract.as_path()),
+    )
+    .unwrap();
+
+    let reloaded = lib.load_question(frq.question.id).unwrap();
+    assert!(
+        reloaded.images.iter().any(|img| !img.missing),
+        "existing apforge://image/ link must survive save_edit with extract_dir"
+    );
+    assert!(
+        reloaded.images.iter().all(|img| !img.missing),
+        "removed missing-image ref should no longer be flagged"
+    );
+}
+
+#[test]
+fn qa_ignores_escaped_braces_and_dollars() {
+    let (_dir, lib, _secrets) = open_temp_lib();
+    let import_id = lib.create_import("seed", "pdf").unwrap();
+    let qid = insert_approved(
+        &lib,
+        "STATS",
+        r"Let $S = \{1, 2, 3\}$ and the fee is \$5 with 50% discount.",
+        import_id,
+    );
+    let exam_id = lib
+        .create_exam("AP Statistics Practice", None, "ap_mcq", Some(30), None, None)
+        .unwrap();
+    lib.add_exam_question(exam_id, qid, "test").unwrap();
+    let exam = lib.load_exam(exam_id).unwrap();
+    let report = crate::qa::run_qa(&lib, &exam).unwrap();
+    assert!(
+        report.issues.iter().all(|i| i.code != "latex-syntax"),
+        "escaped braces/dollars should not trigger latex-syntax: {:?}",
+        report.issues
+    );
+}
+
+#[test]
+fn export_preserves_repaired_tex_files_in_zip() {
+    let (dir, lib, secrets) = open_temp_lib();
+    let import_id = mock_import(&lib, &secrets, dir.path());
+    for item in lib.review_items_for_import(import_id).unwrap() {
+        let _ = approve_question(&lib, &secrets, item.question.id);
+    }
+    let exam = crate::compose::compose_exam(
+        &lib,
+        &secrets,
+        &ComposeRequest {
+            request_text: Some("AP Calculus BC unit 3, 2 MCQ, 1 FRQ".into()),
+            blueprint: None,
+        },
+    )
+    .unwrap();
+    let compiled = crate::compile::compile_exam(&lib, &secrets, exam.id).unwrap();
+    assert_eq!(compiled.student.tectonic_status, "succeeded");
+
+    // Simulate a repaired marker left in the compiled student.tex.
+    let compiled_tex = lib.root.join("compiles").join(&exam.uuid).join("student.tex");
+    let mut text = fs::read_to_string(&compiled_tex).unwrap();
+    text.push_str("% REPAIRED_MARKER\n");
+    fs::write(&compiled_tex, &text).unwrap();
+
+    let exported = crate::export::export_exam(&lib, &secrets, exam.id).unwrap();
+    let file = fs::File::open(&exported.latex_zip).unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let mut entry = zip.by_name("student.tex").unwrap();
+    let mut content = String::new();
+    std::io::Read::read_to_string(&mut entry, &mut content).unwrap();
+    assert!(
+        content.contains("% REPAIRED_MARKER"),
+        "export should package the compiled/repaired student.tex instead of overwriting it"
+    );
+}
+
+#[test]
+fn force_delete_undo_restores_exam_membership_and_embeddings() {
+    let (_dir, lib, secrets) = open_temp_lib();
+    let import_id = lib.create_import("seed", "pdf").unwrap();
+    let qid = insert_approved(&lib, "CALC_BC", "derivative of sin(x)", import_id);
+    crate::embed::embed_approved(&lib, &secrets).unwrap();
+    let exam_id = lib
+        .create_exam("Calculus Quiz", None, "ap_mcq", Some(20), None, None)
+        .unwrap();
+    lib.add_exam_question(exam_id, qid, "manual").unwrap();
+
+    let undo = crate::delete::delete_question(&lib, qid, true).unwrap();
+    assert!(lib.load_exam(exam_id).unwrap().items.is_empty());
+    assert_eq!(lib.embedding_count().unwrap(), 0);
+
+    crate::delete::restore_with_embeddings(&lib, &secrets, &undo).unwrap();
+    assert_eq!(lib.load_exam(exam_id).unwrap().items.len(), 1);
+    assert_eq!(lib.embedding_count().unwrap(), 1);
+}
+
+#[test]
+fn duplicate_import_error_classifies_with_import_id_payload() {
+    let err = crate::error::AppError::msg("duplicate import 42");
+    let rec = crate::tasks::errors::classify(&err, None);
+    assert_eq!(rec.code, "import.duplicate");
+    assert_eq!(
+        rec.suggested_action
+            .payload
+            .as_ref()
+            .and_then(|v| v.get("importId"))
+            .and_then(|v| v.as_i64()),
+        Some(42)
+    );
+}
+
+#[test]
+fn switching_same_dimension_embedding_model_clears_stale_vectors() {
+    let (_dir, lib, secrets) = open_temp_lib();
+    let import_id = lib.create_import("seed", "pdf").unwrap();
+    let _qid = insert_approved(&lib, "CALC_BC", "integral of e^x", import_id);
+    crate::embed::embed_approved(&lib, &secrets).unwrap();
+    assert_eq!(lib.embedding_count().unwrap(), 1);
+
+    // Switch to another 384-dim model: old vectors from the previous model must be cleared.
+    lib.ensure_embedding_space(384, "MiniLM local").unwrap();
+    assert_eq!(lib.embedding_count().unwrap(), 0);
+}
+
+#[test]
+fn migration_v6_deduplicates_legacy_embedding_models() {
+    let dir = tempdir().unwrap();
+    {
+        let lib = Library::open(dir.path()).unwrap();
+        lib.conn
+            .execute(
+                "INSERT INTO embedding_models(name, dimensions, provider, created_at)
+                 VALUES ('mock-embed', 384, 'local', 'dup')",
+                [],
+            )
+            .unwrap();
+        lib.conn
+            .execute("DELETE FROM schema_migrations WHERE version >= 6", [])
+            .unwrap();
+    }
+    let lib = Library::open(dir.path()).unwrap();
+    let count: i64 = lib
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM embedding_models WHERE name = 'mock-embed'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn chinese_natural_language_request_parses_and_uses_ascii_title() {
+    let (_dir, lib, _secrets) = open_temp_lib();
+    let bp = crate::compose::parse_natural_language(
+        &lib,
+        "微积分 BC 第 2、3 单元，4 道选择题、2 道简答题，45 分钟，偏难，要有图，不要最近真题",
+    )
+    .unwrap();
+    assert_eq!(bp.subject_code, "CALC_BC");
+    assert_eq!(bp.units, vec!["2".to_string(), "3".to_string()]);
+    assert_eq!(bp.mcq_count, 4);
+    assert_eq!(bp.frq_count, 2);
+    assert_eq!(bp.time_limit_minutes, Some(45));
+    assert_eq!(bp.difficulty, Some(4));
+    assert!(bp.must_include_figures);
+    assert!(bp.exclude_recent);
+    assert!(bp.title.is_ascii(), "exam title should stay ASCII for TeX safety: {}", bp.title);
+}
+
+#[test]
+fn chunk_slice_keeps_image_blocks_in_markdown() {
+    let doc = crate::models::ParsedDocument {
+        markdown: String::new(),
+        content_json: serde_json::json!([
+            {"type": "text", "text": "Question 1", "page_idx": 0},
+            {"type": "image", "img_path": "images/graph1.png", "img_caption": ["Velocity graph"], "page_idx": 0}
+        ]),
+        extract_dir: "/tmp".into(),
+    };
+    let sliced = crate::adapters::chunk::slice_pages(&doc, 0, 0);
+    assert!(sliced.markdown.contains("Question 1"));
+    assert!(sliced.markdown.contains("![Velocity graph](images/graph1.png)"));
 }

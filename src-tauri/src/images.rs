@@ -144,7 +144,28 @@ pub fn persist_question_images(
     let mut mapping = Vec::new();
     let mut flags = Vec::new();
     for (idx, item) in prepared.iter().enumerate() {
-        if item.original_ref.starts_with("apforge://image/") {
+        if let Some(existing_id) = item
+            .original_ref
+            .strip_prefix("apforge://image/")
+            .and_then(|s| s.parse::<i64>().ok())
+        {
+            if let Some((rel_path, width, height)) = load_image_meta(lib, existing_id)? {
+                let missing =
+                    rel_path.starts_with("missing/") || !lib.root.join(&rel_path).exists();
+                if missing {
+                    flags.push(format!("Missing image: {}", rel_path));
+                } else if is_low_resolution(width.map(|v| v as u32), height.map(|v| v as u32)) {
+                    flags.push(format!(
+                        "Low-resolution image: {} ({}×{})",
+                        rel_path,
+                        width.unwrap_or(0),
+                        height.unwrap_or(0)
+                    ));
+                }
+                lib.link_question_image(question_id, existing_id, role, idx as i64)?;
+            } else {
+                flags.push(format!("Missing image: {}", item.original_ref));
+            }
             continue;
         }
         if item.missing {
@@ -172,31 +193,70 @@ pub fn persist_question_images(
                 item.height.unwrap_or(0)
             ));
         }
-        let file_name = item
-            .source_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("image.png");
-        let dest = dest_dir.join(file_name);
-        fs::copy(&item.source_path, &dest)?;
-        let rel_path = format!("assets/questions/{question_uuid}/{file_name}");
-        let sha = sha256_file(&dest)?;
-        let image_id = lib.upsert_image(
-            &sha,
-            &rel_path,
-            mime_for(&dest),
-            item.width.map(|v| v as i64),
-            item.height.map(|v| v as i64),
-            if item.alt.is_empty() {
-                None
+        let sha = sha256_file(&item.source_path)?;
+        let image_id = if let Some((existing_id, rel_path)) = find_existing_image_by_sha(lib, &sha)?
+        {
+            if lib.root.join(&rel_path).exists() {
+                existing_id
             } else {
-                Some(item.alt.as_str())
-            },
-        )?;
+                let file_name = item
+                    .source_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("image.png");
+                let dest = dest_dir.join(file_name);
+                fs::copy(&item.source_path, &dest)?;
+                existing_id
+            }
+        } else {
+            let file_name = item
+                .source_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("image.png");
+            let dest = dest_dir.join(file_name);
+            fs::copy(&item.source_path, &dest)?;
+            let rel_path = format!("assets/questions/{question_uuid}/{file_name}");
+            lib.upsert_image(
+                &sha,
+                &rel_path,
+                mime_for(&dest),
+                item.width.map(|v| v as i64),
+                item.height.map(|v| v as i64),
+                if item.alt.is_empty() {
+                    None
+                } else {
+                    Some(item.alt.as_str())
+                },
+            )?
+        };
         lib.link_question_image(question_id, image_id, role, idx as i64)?;
         mapping.push((item.original_ref.clone(), image_id));
     }
     Ok((rewrite_image_paths(markdown, &mapping), flags))
+}
+
+fn load_image_meta(
+    lib: &Library,
+    image_id: i64,
+) -> AppResult<Option<(String, Option<i64>, Option<i64>)>> {
+    lib.conn
+        .query_row(
+            "SELECT rel_path, width, height FROM images WHERE id = ?1",
+            rusqlite::params![image_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional_compat()
+}
+
+fn find_existing_image_by_sha(lib: &Library, sha: &str) -> AppResult<Option<(i64, String)>> {
+    lib.conn
+        .query_row(
+            "SELECT id, rel_path FROM images WHERE sha256 = ?1",
+            rusqlite::params![sha],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional_compat()
 }
 
 pub fn persist_stimulus_images(
@@ -216,6 +276,14 @@ pub fn persist_stimulus_images(
     let mut mapping = Vec::new();
     let mut flags = Vec::new();
     for (idx, item) in prepared.iter().enumerate() {
+        if let Some(existing_id) = item
+            .original_ref
+            .strip_prefix("apforge://image/")
+            .and_then(|s| s.parse::<i64>().ok())
+        {
+            lib.link_stimulus_image(stimulus_id, existing_id, idx as i64)?;
+            continue;
+        }
         if item.missing {
             flags.push(format!("Missing image: {}", item.original_ref));
             let image_id = lib.upsert_image(
@@ -236,27 +304,43 @@ pub fn persist_stimulus_images(
         if item.low_resolution {
             flags.push(format!("Low-resolution image: {}", item.original_ref));
         }
-        let file_name = item
-            .source_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("image.png");
-        let dest = dest_dir.join(file_name);
-        fs::copy(&item.source_path, &dest)?;
-        let rel_path = format!("assets/questions/{owner_uuid}/{file_name}");
-        let sha = sha256_file(&dest)?;
-        let image_id = lib.upsert_image(
-            &sha,
-            &rel_path,
-            mime_for(&dest),
-            item.width.map(|v| v as i64),
-            item.height.map(|v| v as i64),
-            if item.alt.is_empty() {
-                None
+        let sha = sha256_file(&item.source_path)?;
+        let image_id = if let Some((existing_id, rel_path)) = find_existing_image_by_sha(lib, &sha)?
+        {
+            if lib.root.join(&rel_path).exists() {
+                existing_id
             } else {
-                Some(item.alt.as_str())
-            },
-        )?;
+                let file_name = item
+                    .source_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("image.png");
+                let dest = dest_dir.join(file_name);
+                fs::copy(&item.source_path, &dest)?;
+                existing_id
+            }
+        } else {
+            let file_name = item
+                .source_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("image.png");
+            let dest = dest_dir.join(file_name);
+            fs::copy(&item.source_path, &dest)?;
+            let rel_path = format!("assets/questions/{owner_uuid}/{file_name}");
+            lib.upsert_image(
+                &sha,
+                &rel_path,
+                mime_for(&dest),
+                item.width.map(|v| v as i64),
+                item.height.map(|v| v as i64),
+                if item.alt.is_empty() {
+                    None
+                } else {
+                    Some(item.alt.as_str())
+                },
+            )?
+        };
         lib.link_stimulus_image(stimulus_id, image_id, idx as i64)?;
         mapping.push((item.original_ref.clone(), image_id));
     }

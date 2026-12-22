@@ -81,6 +81,38 @@ impl Library {
                 params![now()],
             )?;
         }
+        if applied.unwrap_or(0) < 6 {
+            self.dedupe_embedding_models()?;
+            self.conn.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (6, ?1)",
+                params![now()],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Older libraries accumulated duplicate rows in `embedding_models` on each
+    /// launch. Repoint any metadata to the earliest id per model name, then remove duplicates.
+    fn dedupe_embedding_models(&self) -> AppResult<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE question_embedding_meta
+             SET model_id = (
+               SELECT MIN(m2.id) FROM embedding_models m2
+               WHERE m2.name = (SELECT m1.name FROM embedding_models m1 WHERE m1.id = question_embedding_meta.model_id)
+             )
+             WHERE model_id IN (
+               SELECT id FROM embedding_models
+               WHERE id NOT IN (SELECT MIN(id) FROM embedding_models GROUP BY name)
+             )",
+            [],
+        )?;
+        tx.execute(
+            "DELETE FROM embedding_models
+             WHERE id NOT IN (SELECT MIN(id) FROM embedding_models GROUP BY name)",
+            [],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -650,10 +682,11 @@ impl Library {
         self.ensure_embedding_space(dims, &name)
     }
 
-    pub fn ensure_embedding_space(&self, dimensions: usize, _model_name: &str) -> AppResult<()> {
-        let current = self
+    pub fn ensure_embedding_space(&self, dimensions: usize, model_name: &str) -> AppResult<()> {
+        let current_dims = self
             .get_setting("embedding_dimensions")?
             .and_then(|v| v.parse::<usize>().ok());
+        let current_model = self.get_setting("embedding_space_model")?;
         let table_exists: bool = self
             .conn
             .query_row(
@@ -663,21 +696,36 @@ impl Library {
             )
             .unwrap_or(0)
             > 0;
-        if table_exists && current == Some(dimensions) {
+        let same_dims = current_dims == Some(dimensions);
+        let same_model = current_model.as_deref().map(|m| m == model_name).unwrap_or(true);
+        if table_exists && same_dims && same_model {
+            if current_model.is_none() {
+                self.put_setting("embedding_space_model", model_name)?;
+            }
             return Ok(());
         }
         if table_exists {
-            self.conn.execute_batch("DROP TABLE IF EXISTS question_embeddings;")?;
+            if !same_dims {
+                self.conn
+                    .execute_batch("DROP TABLE IF EXISTS question_embeddings;")?;
+            } else {
+                // Same dimension, different embedding model: clear vectors so
+                // incompatible spaces are never mixed in KNN queries.
+                let _ = self.conn.execute("DELETE FROM question_embeddings", []);
+            }
             self.conn
                 .execute("DELETE FROM question_embedding_meta", [])?;
         }
-        self.conn.execute_batch(&format!(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS question_embeddings USING vec0(
-                question_id INTEGER PRIMARY KEY,
-                embedding FLOAT[{dimensions}]
-            );"
-        ))?;
+        if !table_exists || !same_dims {
+            self.conn.execute_batch(&format!(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS question_embeddings USING vec0(
+                    question_id INTEGER PRIMARY KEY,
+                    embedding FLOAT[{dimensions}]
+                );"
+            ))?;
+        }
         self.put_setting("embedding_dimensions", &dimensions.to_string())?;
+        self.put_setting("embedding_space_model", model_name)?;
         Ok(())
     }
 

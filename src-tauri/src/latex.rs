@@ -263,6 +263,11 @@ fn convert_text(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut i = 0;
     while i < chars.len() {
+        if chars[i] == '\\' && i + 1 < chars.len() && chars[i + 1] == '$' {
+            out.push_str("\\$");
+            i += 2;
+            continue;
+        }
         if chars[i] == '$' {
             let display = i + 1 < chars.len() && chars[i + 1] == '$';
             let delim = if display { "$$" } else { "$" };

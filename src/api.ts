@@ -127,6 +127,10 @@ export async function waitForTask(taskId: string): Promise<void> {
       return false;
     }
     if (latest.status === "failed") {
+      if (latest.recoverableError?.code === "import.duplicate" && latest.technicalDetail) {
+        reject(new Error(latest.technicalDetail));
+        return true;
+      }
       reject(new Error(latest.recoverableError?.friendlyMessage || latest.liveMessage));
       return true;
     }

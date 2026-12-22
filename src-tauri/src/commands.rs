@@ -813,7 +813,9 @@ pub async fn delete_import(
 #[tauri::command]
 pub async fn restore_deleted(app: AppHandle, undo: crate::delete::DeleteUndo) -> Result<(), String> {
     spawn_cmd(app, move |state| {
-        with_lib(state, |lib| crate::delete::restore(lib, &undo))
+        with_detached_lib(state, |lib| {
+            crate::delete::restore_with_embeddings(lib, &state.secrets, &undo)
+        })
     })
     .await
 }

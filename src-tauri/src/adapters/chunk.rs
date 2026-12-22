@@ -62,7 +62,30 @@ pub fn slice_pages(document: &ParsedDocument, start: u32, end: u32) -> ParsedDoc
     } else {
         items
             .iter()
-            .filter_map(|v| v.get("text").and_then(|t| t.as_str()))
+            .filter_map(|v| {
+                if let Some(text) = v.get("text").and_then(|t| t.as_str()) {
+                    if !text.trim().is_empty() {
+                        return Some(text.to_string());
+                    }
+                }
+                if let Some(img) = v.get("img_path").and_then(|p| p.as_str()) {
+                    let caption = v
+                        .get("img_caption")
+                        .and_then(|c| {
+                            c.as_str().map(|s| s.to_string()).or_else(|| {
+                                c.as_array().map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|x| x.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(" ")
+                                })
+                            })
+                        })
+                        .unwrap_or_default();
+                    return Some(format!("![{caption}]({img})"));
+                }
+                None
+            })
             .collect::<Vec<_>>()
             .join("\n\n")
     };

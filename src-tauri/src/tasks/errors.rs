@@ -23,7 +23,19 @@ pub fn classify(err: &AppError, service_hint: Option<&str>) -> RecoverableError 
     let raw = err.to_string();
     let lower = raw.to_lowercase();
     let (code, message, primary, secondary): (&str, String, SuggestedAction, Option<SuggestedAction>) =
-        if lower.contains("mineru api key") {
+        if let Some(id_str) = lower.strip_prefix("duplicate import ") {
+            let import_id = id_str.trim().parse::<i64>().ok();
+            (
+                "import.duplicate",
+                "这份文件已经导入过。".into(),
+                action_with(
+                    "open_duplicate_import",
+                    "打开那次导入",
+                    serde_json::json!({ "importId": import_id }),
+                ),
+                Some(action("force_reimport", "仍然导入")),
+            )
+        } else if lower.contains("mineru api key") {
             (
                 "mineru.key_missing",
                 "还没有连接文档识别服务。".into(),
