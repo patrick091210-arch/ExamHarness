@@ -713,7 +713,7 @@ fn html_table_to_latex(html: &str) -> Option<String> {
                 colspan,
             });
         }
-        if !row.is_empty() {
+        if !row.is_empty() && row.iter().any(|c| !c.content.trim().is_empty()) {
             rows.push(row);
         }
     }
@@ -1049,6 +1049,7 @@ fn normalize_pipe_table(
     mut alignments: Vec<char>,
     has_header: bool,
 ) -> ParsedTable {
+    rows.retain(|row| row.iter().any(|c| !c.content.trim().is_empty()));
     let cols = rows
         .iter()
         .map(|r| r.iter().map(|c| c.colspan).sum::<usize>())

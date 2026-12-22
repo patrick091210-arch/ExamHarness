@@ -1353,3 +1353,136 @@ fn real_exam_with_paren_math_and_table_compiles_cleanly_via_tectonic() {
         let _ = std::fs::copy(&rendered.student_tex, out.join("student.tex"));
     }
 }
+
+#[test]
+fn cloud_mineru_v4_enables_ocr_vlm_formula_and_table() {
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+    use std::io::Write;
+
+    let dir = tempfile::tempdir().unwrap();
+    let zip_bytes = {
+        let zip_path = dir.path().join("cloud.zip");
+        let file = std::fs::File::create(&zip_path).unwrap();
+        let mut zip = ZipWriter::new(file);
+        let opts = SimpleFileOptions::default();
+        zip.start_file("full.md", opts).unwrap();
+        zip.write_all(b"87. (A) $2x$\n").unwrap();
+        zip.start_file("content_list.json", opts).unwrap();
+        zip.write_all(b"[]").unwrap();
+        zip.finish().unwrap();
+        std::fs::read(zip_path).unwrap()
+    };
+
+    let mut server = mockito::Server::new();
+    let zip_url = format!("{}/result.zip", server.url());
+    let apply = server
+        .mock("POST", "/api/v4/file-urls/batch")
+        .match_body(mockito::Matcher::AllOf(vec![
+            mockito::Matcher::Regex(r#""is_ocr"\s*:\s*true"#.into()),
+            mockito::Matcher::Regex(r#""model_version"\s*:\s*"vlm""#.into()),
+            mockito::Matcher::Regex(r#""enable_formula"\s*:\s*true"#.into()),
+            mockito::Matcher::Regex(r#""enable_table"\s*:\s*true"#.into()),
+            mockito::Matcher::Regex(r#""language"\s*:\s*"en""#.into()),
+        ]))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(format!(
+            r#"{{"code":0,"msg":"ok","data":{{"batch_id":"b-ocr","file_urls":["{}/upload"]}}}}"#,
+            server.url()
+        ))
+        .create();
+    let upload = server.mock("PUT", "/upload").with_status(200).create();
+    let poll = server
+        .mock("GET", "/api/v4/extract-results/batch/b-ocr")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(format!(
+            r#"{{"code":0,"data":{{"extract_result":[{{"file_name":"ap.pdf","state":"done","full_zip_url":"{zip_url}"}}]}}}}"#
+        ))
+        .create();
+    let download = server
+        .mock("GET", "/result.zip")
+        .with_status(200)
+        .with_body(zip_bytes)
+        .create();
+
+    let source = dir.path().join("ap.pdf");
+    std::fs::write(&source, b"%PDF-ap").unwrap();
+    let extract = dir.path().join("extract");
+    let parsed = crate::adapters::mineru::parse_cloud_v4(&server.url(), "tok", &source, &extract).unwrap();
+    assert!(parsed.markdown.contains("$2x$"));
+    apply.assert();
+    upload.assert();
+    poll.assert();
+    download.assert();
+}
+
+#[test]
+fn empty_or_placeholder_choice_is_flagged_in_review_and_caught_by_qa() {
+    let (_dir, lib, _secrets) = open_temp_lib();
+    let import_id = lib.create_import("ap-missing-choice", "pdf").unwrap();
+    let sid = lib.subject_id_for_code("CALC_BC").unwrap();
+    let qid = lib
+        .insert_question(NewQuestion {
+            uuid: "q-empty-choice",
+            subject_id: sid,
+            stimulus_group_id: None,
+            kind: "mcq",
+            stem_md: r"Let $f$ be differentiable. Which could be $f(x)$?",
+            choices: &[
+                Choice { key: "A".into(), text_md: "".into() },
+                Choice { key: "B".into(), text_md: "$x^2$".into() },
+                Choice { key: "C".into(), text_md: "[missing in source]".into() },
+                Choice { key: "D".into(), text_md: "$e^{-x}$".into() },
+            ],
+            answer_key: Some("B"),
+            explanation_md: None,
+            scoring_notes_md: None,
+            unit: Some("6"),
+            skill: None,
+            difficulty: Some(3),
+            calculator: None,
+            status: "needs_review",
+            import_id,
+        })
+        .unwrap();
+
+    let review_items = lib.review_items_for_import(import_id).unwrap();
+    let flags = &review_items[0].question.flags;
+    assert!(flags.iter().any(|f| f == "Missing choice A"), "flags={flags:?}");
+    assert!(flags.iter().any(|f| f == "Missing choice C"), "flags={flags:?}");
+
+    // Simulate an already-approved legacy question with an empty choice;
+    // QA must catch and block silent blank PDF export.
+    lib.conn
+        .execute("UPDATE questions SET status = 'approved' WHERE id = ?1", [qid])
+        .unwrap();
+    let exam_id = lib
+        .create_exam("Check Missing Choices", Some(sid), "ap_mcq", Some(45), None, None)
+        .unwrap();
+    lib.add_exam_question(exam_id, qid, "Selected").unwrap();
+    let exam = lib.load_exam(exam_id).unwrap();
+    let qa = crate::qa::run_qa(&lib, &exam).unwrap();
+    assert!(!qa.ok, "QA must fail when a choice is empty/missing");
+    assert!(
+        qa.issues.iter().any(|i| i.code == "missing-choice" && i.question_id == Some(qid)),
+        "issues={:?}",
+        qa.issues
+    );
+}
+
+#[test]
+fn html_table_drops_empty_rows() {
+    let (_dir, lib, _secrets) = open_temp_lib();
+    let sid = lib.subject_id_for_code("CALC_BC").unwrap();
+    let exam_id = lib.create_exam("Tbl", Some(sid), "mixed", None, None, None).unwrap();
+    let exam = lib.load_exam(exam_id).unwrap();
+    let tex = crate::latex::markdown_to_latex(
+        "<table><tr><td>x</td><td>1</td><td>2</td></tr><tr><td></td><td></td><td></td></tr><tr><td>f(x)</td><td>-2</td><td>1</td></tr></table>",
+        &exam,
+    );
+    assert!(tex.contains(r"\begin{tabular}{|c|c|c|}"), "{tex}");
+    assert!(!tex.contains(" &  &  \\\\"), "blank row should be stripped: {tex}");
+    assert!(tex.contains("f(x) & $-2$ & 1 \\\\"), "{tex}");
+}
